@@ -87,6 +87,9 @@ namespace CapellixQuiet
             if (window == null || window.IsDisposed) window = new MainWindow(this);
             window.Show();
             if (window.WindowState == FormWindowState.Minimized) window.WindowState = FormWindowState.Normal;
+            // Windows keeps background apps from stealing focus; a short TopMost brings the window above the others anyway.
+            window.TopMost = true;
+            window.TopMost = false;
             window.Activate();
         }
 

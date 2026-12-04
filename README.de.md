@@ -2,11 +2,11 @@
 
 **Die Pumpe deiner Corsair ELITE CAPELLIX in „Leise“ mit etwa 2000 statt 2250 U/min. Ein Schalter, an und aus.**
 
-<p align="center"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6" alt="Windows 10 | 11"> <a href="https://github.com/Hendrik4K/CapellixQuiet/releases/latest"><img src="https://img.shields.io/github/v/release/Hendrik4K/CapellixQuiet?include_prereleases&label=Version&color=8a2be2" alt="Version"></a> <img src="https://img.shields.io/badge/iCUE-4%20%7C%205-ffcc00" alt="iCUE 4 | 5"> <img src="https://img.shields.io/badge/Adminrechte-nicht%20n%C3%B6tig-555" alt="Adminrechte nicht nötig"> <a href="LICENSE"><img src="https://img.shields.io/badge/Lizenz-MIT-blue" alt="Lizenz MIT"></a></p>
+<p align="center"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6" alt="Windows 10 | 11"> <a href="https://github.com/Hendrik4K/CapellixQuiet/releases/latest"><img src="https://img.shields.io/github/v/release/Hendrik4K/CapellixQuiet?include_prereleases&label=Version&color=8a2be2" alt="Version"></a> <img src="https://img.shields.io/badge/iCUE-4%20%7C%205-ffcc00" alt="iCUE 4 | 5"> <img src="https://img.shields.io/badge/Adminrechte-nicht%20n%C3%B6tig-555" alt="Adminrechte nicht nötig"> <a href="LICENSE"><img src="https://img.shields.io/badge/Lizenz-GPL--2.0-blue" alt="Lizenz GPL-2.0"></a></p>
 
 Selbst in der Stufe „Leise“ läuft die Pumpe der iCUE-ELITE-CAPELLIX-Kühler mit etwa 2250 U/min, und viele hören sie. Eine niedrigere Einstellung bietet iCUE nicht. Seit 2021 senken Nutzer im [Corsair-Forum](https://forum.corsair.com/forums/topic/164839-request-icue-elite-capellix-lower-rpm-2000-rpm-for-quiet-profile-via-firmware/page/10/#comment-997816) den Wert hinter „Leise“ von Hand in einer iCUE-Datei. CapellixQuiet erledigt genau das für dich: sauber, mit Sicherung, an- und ausschaltbar und komplett rückgängig zu machen.
 
-**⬇ [Download für Windows](https://github.com/Hendrik4K/CapellixQuiet/releases/latest)** (kostenlos, MIT)
+**⬇ [Download für Windows](https://github.com/Hendrik4K/CapellixQuiet/releases/latest)** (kostenlos, GPL-2.0)
 
 > **Hinweis.** Corsair rät davon ab, die Pumpe langsamer laufen zu lassen. Viele fahren es seit 2021 ohne Probleme, behalte aber die Temperaturen im Blick. Bisher getestet mit einer H115i ELITE CAPELLIX und iCUE 4.33.
 
@@ -96,4 +96,4 @@ Alles stellst du in der App ein: Schalter, Stufe, und über das Setup (**Ändern
 
 Der Trick stammt von den Nutzern im [Thread im Corsair-Forum](https://forum.corsair.com/forums/topic/164839-request-icue-elite-capellix-lower-rpm-2000-rpm-for-quiet-profile-via-firmware/page/10/#comment-997816), die ihn gefunden und verfeinert haben. Danke!
 
-MIT, siehe [LICENSE](LICENSE). Corsair, iCUE und ELITE CAPELLIX sind Marken von Corsair. CapellixQuiet ist ein privates Hobbyprojekt und steht in keiner Verbindung zu Corsair, wird von Corsair weder unterstützt noch empfohlen. Nutzung auf eigene Gefahr.
+GPL-2.0, siehe [LICENSE](LICENSE). Corsair, iCUE und ELITE CAPELLIX sind Marken von Corsair. CapellixQuiet ist ein privates Hobbyprojekt und steht in keiner Verbindung zu Corsair, wird von Corsair weder unterstützt noch empfohlen. Nutzung auf eigene Gefahr.

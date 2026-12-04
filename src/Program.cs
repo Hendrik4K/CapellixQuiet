@@ -64,6 +64,7 @@ namespace CapellixQuiet
                     if (showWindow)
                     {
                         EventWaitHandle ev;
+                        AllowSetForegroundWindow(-1);   // lets the running copy bring its window to the front
                         if (EventWaitHandle.TryOpenExisting(Paths.ShowEventName, out ev)) { ev.Set(); ev.Dispose(); }
                     }
                     return;
@@ -74,6 +75,8 @@ namespace CapellixQuiet
                 mutex.ReleaseMutex();
             }
         }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
 
         static void Crash(Exception e, bool canShow)
         {

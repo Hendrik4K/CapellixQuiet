@@ -26,6 +26,9 @@ namespace CapellixQuiet
         MainWindow window;
         Icon iconOn, iconOff;
         int notifiedFor = -1;
+        volatile bool trimPending = true;   // after the start and after every full read of iCUE's files
+        volatile string lastStamp = "";
+        DateTime lastFullRead;
         string lastStatus = "";
         readonly EventWaitHandle showEvent, exitEvent;
 
@@ -84,7 +87,12 @@ namespace CapellixQuiet
 
         public void ShowWindow()
         {
-            if (window == null || window.IsDisposed) window = new MainWindow(this);
+            if (window == null || window.IsDisposed)
+            {
+                window = new MainWindow(this);
+                // Closing frees the whole window; the tray app alone needs far less memory.
+                window.FormClosed += delegate { window = null; try { marshal.BeginInvoke((Action)Trim); } catch { } };
+            }
             window.Show();
             if (window.WindowState == FormWindowState.Minimized) window.WindowState = FormWindowState.Normal;
             // Windows keeps background apps from stealing focus; a short TopMost brings the window above the others anyway.
@@ -98,9 +106,24 @@ namespace CapellixQuiet
             Log.Write("App quits.");
             tray.Visible = false;
             if (watcher != null) watcher.Dispose();
-            if (window != null && !window.IsDisposed) window.ForceClose();
+            if (window != null && !window.IsDisposed) window.Close();
             ExitThread();
         }
+
+        // Hands memory that's no longer needed back to Windows: after the start, after reading iCUE's files
+        // (several MB of text) and after the window closes. Costs a few milliseconds, only at those moments.
+        void Trim()
+        {
+            if (window != null) return;
+            System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, (IntPtr)(-1), (IntPtr)(-1));
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        static extern bool SetProcessWorkingSetSize(IntPtr process, IntPtr min, IntPtr max);
 
         public void SetLanguage(string lang)
         {
@@ -120,11 +143,26 @@ namespace CapellixQuiet
         }
 
         // Reads iCUE's state in the background, then updates the UI.
+        // iCUE's files (about 2.5 MB of profiles) are parsed again only when they changed, or once an hour;
+        // otherwise only "is iCUE running?" is checked.
         public void Refresh(bool logStatus)
         {
             ThreadPool.QueueUserWorkItem(delegate
             {
-                var s = Icue.Read();
+                IcueState s, last = State;
+                string stamp = Icue.Stamp(last);
+                if (stamp.Length > 0 && stamp == lastStamp && DateTime.UtcNow - lastFullRead < TimeSpan.FromHours(1))
+                {
+                    last.Running = Icue.IsRunning();
+                    s = last;
+                }
+                else
+                {
+                    s = Icue.Read();
+                    lastStamp = Icue.Stamp(s);
+                    lastFullRead = DateTime.UtcNow;
+                    trimPending = true;
+                }
                 try { marshal.BeginInvoke((Action)(() => Took(s, logStatus))); } catch { }
             });
         }
@@ -153,6 +191,7 @@ namespace CapellixQuiet
             }
             else notifiedFor = -1;
             Fire();
+            if (trimPending && window == null) { trimPending = false; Trim(); }
         }
 
         void Watch(IcueState s)
@@ -242,10 +281,16 @@ namespace CapellixQuiet
         readonly Para footer = new Para("") { TextFont = Theme.Font(8.5f, false) };
         bool userOpenedStatus;
 
-        bool allowClose, laying;
+        bool laying;
         static string T(string key) { return CapellixQuiet.Text.T(key); }
         static string F(string key, params object[] args) { return CapellixQuiet.Text.F(key, args); }
-        public void ForceClose() { allowClose = true; Close(); }
+
+        protected override void Dispose(bool disposing)
+        {
+            var icon = Icon;
+            base.Dispose(disposing);
+            if (disposing && icon != null) icon.Dispose();
+        }
 
         int Pad { get { return Theme.S(20); } }
         int W { get { return Theme.S(470); } }
@@ -280,7 +325,6 @@ namespace CapellixQuiet
             updates.Click += delegate { CheckUpdates(); };
             report.Click += delegate { Online.ReportProblem(""); };
             c.Changed += Bind;
-            FormClosing += (s, e) => { if (!allowClose && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); } };
             FormClosed += delegate { c.Changed -= Bind; };
             Bind();
         }

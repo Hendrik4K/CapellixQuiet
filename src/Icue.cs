@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -77,7 +78,7 @@ namespace CapellixQuiet
             try
             {
                 FindInstall(s);
-                s.Running = Process.GetProcessesByName("iCUE").Length > 0;
+                s.Running = IsRunning();
 
                 string roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
                 string cue5 = Path.Combine(roaming, @"Corsair\CUE5"), cue4 = Path.Combine(roaming, @"Corsair\CUE4");
@@ -144,6 +145,63 @@ namespace CapellixQuiet
                 Log.Write("Reading iCUE failed: " + e);
             }
             return s;
+        }
+
+        // Is iCUE.exe running? A process snapshot walked by name only: far less garbage than Process.GetProcessesByName,
+        // which builds full process objects for every process and runs once a minute here.
+        public static bool IsRunning()
+        {
+            IntPtr snap = CreateToolhelp32Snapshot(2 /* TH32CS_SNAPPROCESS */, 0);
+            if (snap == IntPtr.Zero || snap == (IntPtr)(-1))
+            {
+                var list = Process.GetProcessesByName("iCUE");
+                foreach (var p in list) p.Dispose();
+                return list.Length > 0;
+            }
+            try
+            {
+                var e = new PROCESSENTRY32 { dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32)) };
+                for (bool ok = Process32First(snap, ref e); ok; ok = Process32Next(snap, ref e))
+                    if (string.Equals(e.szExeFile, "iCUE.exe", StringComparison.OrdinalIgnoreCase)) return true;
+                return false;
+            }
+            finally { CloseHandle(snap); }
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct PROCESSENTRY32
+        {
+            public uint dwSize, cntUsage, th32ProcessID;
+            public IntPtr th32DefaultHeapID;
+            public uint th32ModuleID, cntThreads, th32ParentProcessID;
+            public int pcPriClassBase;
+            public uint dwFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
+        }
+        [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "Process32FirstW")] static extern bool Process32First(IntPtr snap, ref PROCESSENTRY32 e);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "Process32NextW")] static extern bool Process32Next(IntPtr snap, ref PROCESSENTRY32 e);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+
+        // Cheap fingerprint of the files Read() parses (time and size only). The tray app reads them again only when it changes.
+        public static string Stamp(IcueState s)
+        {
+            if (string.IsNullOrEmpty(s.DataDir)) return "";
+            var sb = new StringBuilder();
+            try
+            {
+                foreach (string f in new[] { s.ConfigFile, Path.Combine(s.DataDir, "config.cuecfg") })
+                {
+                    var i = new FileInfo(f);
+                    if (i.Exists) sb.Append(i.LastWriteTimeUtc.Ticks).Append('|').Append(i.Length).Append(';');
+                }
+                var profiles = new DirectoryInfo(Path.Combine(s.DataDir, "profiles"));
+                if (profiles.Exists)
+                    foreach (var i in profiles.GetFiles("*.cueprofiledata"))
+                        sb.Append(i.Name).Append('|').Append(i.LastWriteTimeUtc.Ticks).Append('|').Append(i.Length).Append(';');
+            }
+            catch { return ""; }
+            return sb.ToString();
         }
 
         static void FindInstall(IcueState s)

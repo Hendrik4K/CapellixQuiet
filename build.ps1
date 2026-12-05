@@ -17,7 +17,7 @@ $out = Join-Path $bin 'CapellixQuiet.exe'
 $ico = Join-Path $root 'src\logo.ico'     # the logo (exe icon, and embedded as a resource for windows and tray)
 
 $cscArgs = @('/nologo', '/codepage:65001', '/target:winexe', '/platform:anycpu', '/optimize+',
-             "/win32manifest:$root\src\App.manifest", "/win32icon:$ico", "/resource:$ico,logo.ico", "/out:$out") + $refs
+             "/win32manifest:$root\src\App.manifest", "/win32icon:$ico", "/resource:$ico,logo.ico", "/resource:$root\src\hub.ico,hub.ico", "/out:$out") + $refs
 & $csc @cscArgs $sources
 if ($LASTEXITCODE) { throw 'Kompilierung fehlgeschlagen.' }
 $version = (Get-Item $out).VersionInfo.FileVersion

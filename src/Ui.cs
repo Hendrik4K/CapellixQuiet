@@ -74,17 +74,20 @@ namespace CapellixQuiet
     // Pictures: the app icon (logo.ico, embedded by build.ps1), drawn status marks, flags.
     static class Art
     {
-        static Icon Logo(int size)
+        // The puzzle logo of IcueAuraBridge: tray and window use it when both apps run together ("RGB & Kühlung").
+        public const string HubLogo = "hub.ico";
+
+        static Icon Logo(int size, string res = "logo.ico")
         {
-            using (var s = typeof(Art).Assembly.GetManifestResourceStream("logo.ico"))
+            using (var s = typeof(Art).Assembly.GetManifestResourceStream(res))
                 return s == null ? (Icon)SystemIcons.Application.Clone() : new Icon(s, size, size);
         }
 
         // Icon.ToBitmap() turns the .ico's PNG entries into noise on .NET Framework, so pictures read the PNG directly:
         // the entry with exactly this size, else the smallest larger one (scaled down), else the largest.
-        static Image LogoPng(int size)
+        public static Image LogoPng(int size, string res = "logo.ico")
         {
-            using (var s = typeof(Art).Assembly.GetManifestResourceStream("logo.ico"))
+            using (var s = typeof(Art).Assembly.GetManifestResourceStream(res))
             {
                 if (s == null) return SystemIcons.Application.ToBitmap();
                 var data = new byte[s.Length];
@@ -129,6 +132,8 @@ namespace CapellixQuiet
         }
 
         [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr handle);
+        public static Icon HubIcon(int size) { return Logo(size, HubLogo); }
+
         public static Icon MakeIcon(int size, bool on)
         {
             if (on) return Logo(size);
@@ -493,6 +498,26 @@ namespace CapellixQuiet
     }
 
     // A rounded card. Children are placed by the owner.
+    // A logo drawn at its size (card headers in the combined window).
+    class Picture : DrawnControl
+    {
+        Image img;
+        public Picture(string res, int size)
+        {
+            Size = new Size(size, size);
+            img = Art.LogoPng(size, res);
+        }
+        protected override void Dispose(bool disposing) { if (disposing && img != null) { img.Dispose(); img = null; } base.Dispose(disposing); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(ParentBack);
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            if (img != null) g.DrawImage(img, new Rectangle(0, 0, Width, Height));
+        }
+    }
+
     class CardPanel : Panel
     {
         public CardPanel()
@@ -519,6 +544,9 @@ namespace CapellixQuiet
         public readonly Panel Body = new Panel { BackColor = Theme.Card };
         public Mark Mark;
         public string Title = "", Summary = "";
+        // Upward: the section stays one line and only says "open"/"closed"; a StatusPop above it shows the content.
+        public bool Upward;
+        public event EventHandler Toggled;
         bool expanded;
         int bodyHeight;
         readonly Timer anim = new Timer { Interval = 15 };
@@ -530,6 +558,7 @@ namespace CapellixQuiet
         {
             Cursor = Cursors.Hand;
             Controls.Add(Body);
+            Body.Size = Size.Empty;   // empty until SetBodyHeight; in Upward mode it stays empty
             anim.Tick += delegate
             {
                 int target = HeadH + (expanded ? bodyHeight + Theme.S(10) : 0);
@@ -544,7 +573,15 @@ namespace CapellixQuiet
         public bool Expanded
         {
             get { return expanded; }
-            set { if (expanded == value) return; expanded = value; anim.Start(); Invalidate(); }
+            set
+            {
+                if (expanded == value) return;
+                expanded = value;
+                Body.Visible = !Upward;
+                if (!Upward) anim.Start();
+                Invalidate();
+                var t = Toggled; if (t != null) t(this, EventArgs.Empty);
+            }
         }
 
         public void SetBodyHeight(int h)
@@ -574,10 +611,126 @@ namespace CapellixQuiet
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (var pen = new Pen(Theme.Muted, Theme.S(1.6f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             {
-                if (expanded) g.DrawLines(pen, new[] { new PointF(cx - s, cy + s / 2), new PointF(cx, cy - s / 2), new PointF(cx + s, cy + s / 2) });
+                if (expanded != Upward) g.DrawLines(pen, new[] { new PointF(cx - s, cy + s / 2), new PointF(cx, cy - s / 2), new PointF(cx + s, cy + s / 2) });
                 else g.DrawLines(pen, new[] { new PointF(cx - s, cy - s / 2), new PointF(cx, cy + s / 2), new PointF(cx + s, cy - s / 2) });
             }
         }
+    }
+
+    // The status lines in a grid, sliding up out of the status line over the card above it.
+    // The window keeps its size; the content is laid out once and only its frame moves, so nothing jitters.
+    class StatusPop : DrawnControl
+    {
+        public class Cell { public Mark Mark; public string Title = "", Detail = ""; }
+        public readonly List<Cell> Cells = new List<Cell>();
+        public readonly Btn Action = new Btn("", true);   // "Apply again", shown only when needed
+        public bool ActionShown;
+        Rectangle home;
+        int shown, contentH, from;
+        bool open;
+        readonly Timer anim = new Timer { Interval = 10 };
+        readonly System.Diagnostics.Stopwatch clock = new System.Diagnostics.Stopwatch();
+        const double Duration = 200;   // ms
+
+        public StatusPop()
+        {
+            Visible = false;
+            Controls.Add(Action);
+            // Fixed duration, eased out: fast start, soft landing, the same however late a timer tick comes.
+            anim.Tick += delegate
+            {
+                int target = open ? home.Height : 0;
+                double t = Math.Min(1, clock.Elapsed.TotalMilliseconds / Duration);
+                double e = 1 - Math.Pow(1 - t, 3);
+                Show((int)Math.Round(from + (target - from) * e));
+                if (t >= 1) { anim.Stop(); Show(target); }
+            };
+        }
+
+        public bool Open
+        {
+            get { return open; }
+            set { if (open == value) return; open = value; from = shown; clock.Restart(); anim.Start(); }
+        }
+
+        // Where the pop-up sits when fully open (the card it covers).
+        public void SetHome(Rectangle r)
+        {
+            home = r;
+            LayoutCells();
+            if (!anim.Enabled) Show(open ? r.Height : 0);
+        }
+
+        void Show(int h)
+        {
+            shown = h;
+            if (h <= 0) { Visible = false; return; }
+            if (!Visible) { BringToFront(); Visible = true; }
+            SetBounds(home.X, home.Bottom - h, home.Width, h);
+            Update();
+        }
+
+        int Pad { get { return Theme.S(18); } }
+        int ColW { get { return (home.Width - 2 * Pad - Theme.S(16)) / 2; } }
+
+        int CellH(Cell c)
+        {
+            int w = Math.Max(10, ColW - Theme.S(28));
+            int h = Theme.TextHeight(c.Title, Theme.Font(10, true), w);
+            if (c.Detail.Length > 0) h += Theme.S(2) + Theme.TextHeight(c.Detail, Theme.Font(9, false), w);
+            return Math.Max(Theme.S(22), h);
+        }
+
+        public void LayoutCells()
+        {
+            int y = Pad;
+            for (int i = 0; i < Cells.Count; i += 2)
+            {
+                int h = CellH(Cells[i]);
+                if (i + 1 < Cells.Count) h = Math.Max(h, CellH(Cells[i + 1]));
+                y += h + Theme.S(14);
+            }
+            Action.Visible = ActionShown;
+            if (ActionShown) { Action.SetBounds(Pad, y, Theme.S(190), Theme.S(34)); y = Action.Bottom + Theme.S(14); }
+            contentH = y;
+            Invalidate();
+        }
+
+        public int ContentHeight { get { return contentH; } }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(ParentBack);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            // The full card, cut off at the bottom of what is shown so far: it looks like it slides out from below.
+            using (var p = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 1, home.Height - 1), Theme.S(12)))
+            {
+                using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, p);
+                using (var pen = new Pen(Theme.Line)) g.DrawPath(pen, p);
+            }
+            int y = Pad, cw = ColW, tw = Math.Max(10, cw - Theme.S(28));
+            for (int i = 0; i < Cells.Count; i++)
+            {
+                var c = Cells[i];
+                int x = Pad + (i % 2) * (cw + Theme.S(16));
+                Art.DrawMark(g, new RectangleF(x, y + Theme.S(1), Theme.S(18), Theme.S(18)), c.Mark, 0);
+                int th = Theme.TextHeight(c.Title, Theme.Font(10, true), tw);
+                TextRenderer.DrawText(g, c.Title, Theme.Font(10, true), new Rectangle(x + Theme.S(28), y, tw, th), Theme.Fore,
+                    TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+                if (c.Detail.Length > 0)
+                    TextRenderer.DrawText(g, c.Detail, Theme.Font(9, false), new Rectangle(x + Theme.S(28), y + th + Theme.S(2), tw, Theme.S(200)),
+                        Theme.Muted, TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+                if (i % 2 == 1 || i == Cells.Count - 1)
+                {
+                    int h = CellH(Cells[i - i % 2]);
+                    if (i % 2 == 1) h = Math.Max(h, CellH(c));
+                    y += h + Theme.S(14);
+                }
+            }
+        }
+
+        protected override void Dispose(bool disposing) { if (disposing) anim.Dispose(); base.Dispose(disposing); }
     }
 
     // Small text link button.

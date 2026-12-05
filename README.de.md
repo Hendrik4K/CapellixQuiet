@@ -62,6 +62,17 @@ Prüf erst nur und frag mich vor jeder Änderung:
 </details>
 
 <details>
+<summary><b>🧩 Zusammen mit IcueAuraBridge</b></summary>
+
+Hast du auch [IcueAuraBridge](https://github.com/Hendrik4K/IcueAuraBridge) installiert (ASUS-Mainboard und -Grafikkarte in iCUE), wird CapellixQuiet zu **„RGB & Kühlung“**: ein Fenster, ein Tray-Symbol und ein Desktop-Symbol (das Puzzle) für beide.
+
+- Oben zeigt die Karte **ASUS-RGB**, ob iCUE die Bridge geladen hat und welche Geräte sie gefunden hat. **Ändern / Reparieren** öffnet das Setup von IcueAuraBridge.
+- Darunter liegt **Leise Pumpe** wie gewohnt.
+- Beide bleiben eigene Programme: Jedes lässt sich einzeln installieren, aktualisieren und entfernen. Entfernst du eins, kommt beim anderen sein eigenes Symbol zurück.
+
+</details>
+
+<details>
 <summary><b>⚙️ Einstellungen und Fehlersuche</b></summary>
 
 Alles stellst du in der App ein: Schalter, Stufe, und über das Setup (**Ändern**) Autostart und Startmenü-Eintrag. Von Hand musst du nichts bearbeiten.

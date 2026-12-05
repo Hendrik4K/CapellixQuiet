@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
 using FormsTimer = System.Windows.Forms.Timer;
@@ -13,6 +14,7 @@ namespace CapellixQuiet
     {
         public Settings Settings;
         public IcueState State = new IcueState();
+        public AuraState Aura = new AuraState();   // IcueAuraBridge, if installed: then this app is "RGB & Kühlung"
         public bool Busy;
         public string BusyText = "";
         public event Action Changed;
@@ -22,9 +24,14 @@ namespace CapellixQuiet
         readonly FormsTimer minute = new FormsTimer { Interval = 60000 };
         readonly FormsTimer fileDebounce = new FormsTimer { Interval = 3000 };
         readonly FormsTimer levelDebounce = new FormsTimer { Interval = 1200 };
+        // After iCUE (re)starts, the bridge needs a few seconds; look every 5 s instead of waiting for the minute.
+        readonly FormsTimer auraPoll = new FormsTimer { Interval = 5000 };
+        int auraPolls;
         FileSystemWatcher watcher;
         MainWindow window;
-        Icon iconOn, iconOff;
+        Icon iconOn, iconOff, iconHub;
+        readonly EventWaitHandle hubEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Hub.EventName);
+        bool auraWasInstalled;
         int notifiedFor = -1;
         volatile bool trimPending = true;   // after the start and after every full read of iCUE's files
         volatile string lastStamp = "";
@@ -41,6 +48,7 @@ namespace CapellixQuiet
             int small = SystemInformation.SmallIconSize.Width;
             iconOn = Art.MakeIcon(small, true);
             iconOff = Art.MakeIcon(small, false);
+            iconHub = Art.HubIcon(small);
 
             var menu = new ContextMenuStrip();
             tray.ContextMenuStrip = menu;
@@ -54,11 +62,14 @@ namespace CapellixQuiet
             minute.Tick += delegate { Refresh(true); };
             minute.Start();
             fileDebounce.Tick += delegate { fileDebounce.Stop(); Refresh(false); };
+            auraPoll.Tick += delegate { auraPoll.Stop(); Refresh(true); };
             levelDebounce.Tick += delegate { levelDebounce.Stop(); if (Settings.Enabled) Apply(Settings.Percent, "level"); };
             Text.Changed += delegate { UpdateTray(); };
 
             new Thread(() => WaitFor(showEvent, ShowWindow)) { IsBackground = true }.Start();
             new Thread(() => WaitFor(exitEvent, Quit)) { IsBackground = true }.Start();
+            // IcueAuraBridge's setup rings after installing or removing, so both icons morph right away.
+            new Thread(() => WaitFor(hubEvent, () => Refresh(true))) { IsBackground = true }.Start();
 
             Log.Write("App " + Paths.VersionText + " started" + (showWindow ? "" : " (autostart)") + ".");
             Refresh(true);
@@ -81,6 +92,7 @@ namespace CapellixQuiet
             toggle.Click += delegate { SetEnabled(!Settings.Enabled); };
             menu.Items.Add(toggle);
             menu.Items.Add(Text.T("tray_open"), null, delegate { ShowWindow(); });
+            if (Aura.Installed) menu.Items.Add(Text.T("aura_title") + ": " + Text.T("aura_open"), null, delegate { OpenAura(); });
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(Text.T("tray_quit"), null, delegate { Quit(); });
         }
@@ -99,6 +111,12 @@ namespace CapellixQuiet
             window.TopMost = true;
             window.TopMost = false;
             window.Activate();
+        }
+
+        public void OpenAura()
+        {
+            try { Hub.OpenAura(Aura); }
+            catch (Exception e) { Log.Write("Opening IcueAuraBridge failed: " + e.Message); }
         }
 
         public void Quit()
@@ -137,8 +155,11 @@ namespace CapellixQuiet
 
         void UpdateTray()
         {
-            tray.Icon = Settings.Enabled ? iconOn : iconOff;
+            tray.Icon = Aura.Installed ? iconHub : Settings.Enabled ? iconOn : iconOff;
             string t = Settings.Enabled ? Text.F("tray_on", Settings.Percent) : Text.T("tray_off");
+            if (Aura.Installed)
+                t = Text.T("hub_title") + ": " + Text.T(Aura.Loaded ? "aura_short_ok" : "aura_short_wait") + " · " +
+                    (Settings.Enabled ? Text.F("pump_short_on", Settings.Percent) : Text.T("pump_short_off"));
             tray.Text = t.Length > 63 ? t.Substring(0, 63) : t;
         }
 
@@ -163,20 +184,38 @@ namespace CapellixQuiet
                     lastFullRead = DateTime.UtcNow;
                     trimPending = true;
                 }
-                try { marshal.BeginInvoke((Action)(() => Took(s, logStatus))); } catch { }
+                var aura = Hub.ReadAura();
+                if (Paths.IsInstalledCopy) Hub.SyncDesktop(aura);
+                try { marshal.BeginInvoke((Action)(() => { TookAura(aura); Took(s, logStatus); })); } catch { }
             });
+        }
+
+        void TookAura(AuraState a)
+        {
+            Aura = a;
+            if (a.Installed != auraWasInstalled)
+            {
+                auraWasInstalled = a.Installed;
+                Log.Write(a.Installed ? "IcueAuraBridge " + a.Version + " found: showing both as \"RGB & Kühlung\"." : "IcueAuraBridge not installed (any more).");
+            }
         }
 
         void Took(IcueState s, bool logStatus)
         {
             State = s;
             Watch(s);
+            if (Aura.Installed && s.Running && !Aura.Loaded)
+            {
+                if (auraPolls++ < 24) auraPoll.Start();   // two minutes at most, then the minute timer again
+            }
+            else auraPolls = 0;
             if (logStatus)
             {
                 // One line per minute answers "is it working?" without guessing; repeated lines are skipped.
                 string line = "Status: iCUE " + (s.Installed ? s.Version : "missing") + (s.Running ? " running" : " not running") +
                     ", Quiet " + s.Percent + " % (target " + Settings.Percent + " %, fix " + (Settings.Enabled ? "on" : "off") + ")" +
-                    ", pump uses Quiet: " + (s.PumpUsesQuiet.HasValue ? (s.PumpUsesQuiet.Value ? "yes" : "no") : "unknown");
+                    ", pump uses Quiet: " + (s.PumpUsesQuiet.HasValue ? (s.PumpUsesQuiet.Value ? "yes" : "no") : "unknown") +
+                    (Aura.Installed ? ", IcueAuraBridge " + (Aura.Loaded ? "loaded, " + Aura.Devices.Count + " device(s)" : "not loaded") : "");
                 if (line != lastStatus || DateTime.Now.Minute == 0) Log.Write(line);
                 lastStatus = line;
             }
@@ -257,7 +296,7 @@ namespace CapellixQuiet
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { tray.Dispose(); minute.Dispose(); }
+            if (disposing) { tray.Dispose(); minute.Dispose(); hubEvent.Dispose(); }
             base.Dispose(disposing);
         }
     }
@@ -275,11 +314,21 @@ namespace CapellixQuiet
         readonly Para levelHint = new Para("") { TextFont = Theme.Font(8.5f, false) };
         readonly StatusRow busyRow = new StatusRow();
         readonly Section status = new Section();
-        readonly StatusRow rowIcue = new StatusRow(), rowPump = new StatusRow(), rowValue = new StatusRow(), rowAssign = new StatusRow(), rowNote = new StatusRow();
-        readonly Btn reapply = new Btn("", true);
+        // The status line stays one line; its points open upward over the pump card, so the window never changes size.
+        readonly StatusPop pop = new StatusPop();
+        readonly StatusPop.Cell cellIcue = new StatusPop.Cell(), cellPump = new StatusPop.Cell(), cellValue = new StatusPop.Cell(), cellAssign = new StatusPop.Cell();
         readonly LinkBtn updates = new LinkBtn(""), report = new LinkBtn("");
         readonly Para footer = new Para("") { TextFont = Theme.Font(8.5f, false) };
-        bool userOpenedStatus;
+
+        // Together with IcueAuraBridge: an ASUS-RGB card on top, both cards with their logo.
+        readonly CardPanel auraCard = new CardPanel();
+        readonly Picture auraPic = new Picture(Art.HubLogo, Theme.S(30)), pumpPic = new Picture("logo.ico", Theme.S(30));
+        readonly Para auraTitle = new Para("") { TextFont = Theme.Font(12.5f, true), Color = Theme.Fore };
+        readonly Para auraDesc = new Para("");
+        readonly StatusRow[] auraRows = { new StatusRow(), new StatusRow(), new StatusRow() };
+        readonly Btn auraBtn = new Btn("", false);
+        bool hub, hubIconShown;
+        int auraShown;   // how many aura rows are in use (Visible reads false while the window is still hidden)
 
         bool laying;
         static string T(string key) { return CapellixQuiet.Text.T(key); }
@@ -308,20 +357,28 @@ namespace CapellixQuiet
             AutoScaleMode = AutoScaleMode.None;
 
             Controls.Add(flags);
+            Controls.Add(auraCard);
+            auraCard.Controls.Add(auraPic); auraCard.Controls.Add(auraTitle); auraCard.Controls.Add(auraDesc); auraCard.Controls.Add(auraBtn);
+            foreach (var r in auraRows) auraCard.Controls.Add(r);
+            auraBtn.Click += delegate { c.OpenAura(); };
             Controls.Add(card);
+            card.Controls.Add(pumpPic);
             card.Controls.Add(title); card.Controls.Add(toggle); card.Controls.Add(desc);
             card.Controls.Add(levelLabel); card.Controls.Add(level); card.Controls.Add(levelHint); card.Controls.Add(busyRow);
+            status.Upward = true;
             Controls.Add(status);
-            status.Body.Controls.Add(rowIcue); status.Body.Controls.Add(rowPump); status.Body.Controls.Add(rowValue);
-            status.Body.Controls.Add(rowAssign); status.Body.Controls.Add(reapply); status.Body.Controls.Add(rowNote);
+            Controls.Add(pop);
+            pop.Cells.AddRange(new[] { cellIcue, cellPump, cellValue, cellAssign });
             Controls.Add(updates); Controls.Add(report); Controls.Add(footer);
 
             flags.Picked += lang => c.SetLanguage(lang);
             toggle.Toggled += delegate { c.SetEnabled(!c.Settings.Enabled); };
             level.Changed += delegate { c.SetLevel(level.Value); };
-            reapply.Click += delegate { c.Apply(c.Settings.Percent, "apply again"); };
-            status.HeightChanged += delegate { Relayout(); };
-            status.MouseClick += delegate { userOpenedStatus = true; };
+            pop.Action.Click += delegate { c.Apply(c.Settings.Percent, "apply again"); };
+            status.Toggled += delegate { pop.Open = status.Expanded; };
+            pop.MouseClick += delegate { status.Expanded = false; };
+            KeyPreview = true;
+            KeyDown += (o, e) => { if (e.KeyCode == Keys.Escape && status.Expanded) { status.Expanded = false; e.Handled = true; } };
             updates.Click += delegate { CheckUpdates(); };
             report.Click += delegate { Online.ReportProblem(""); };
             c.Changed += Bind;
@@ -331,11 +388,18 @@ namespace CapellixQuiet
 
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.DarkTitle(this); }
 
+        // The whole window draws in one go (WS_EX_COMPOSITED): the sliding status card doesn't tear or flicker.
+        protected override CreateParams CreateParams
+        {
+            get { var p = base.CreateParams; p.ExStyle |= 0x02000000; return p; }
+        }
+
         void Bind()
         {
             if (IsDisposed) return;
             var s = c.State;
             flags.Invalidate();
+            BindAura();
             title.Text = T("quiet_title");
             desc.Text = T("quiet_desc");
             levelLabel.Text = T("level");
@@ -348,37 +412,78 @@ namespace CapellixQuiet
             if (c.Busy) busyRow.Set(Mark.Busy, c.BusyText, "");
 
             bool problem = false;
-            if (!s.Installed) { rowIcue.Set(Mark.Bad, T("row_icue"), T("row_icue_missing")); problem = true; }
-            else rowIcue.Set(s.Running ? Mark.Ok : Mark.Warn, T("row_icue"), F(s.Running ? "row_icue_ok" : "row_icue_off", s.Version));
-            if (!s.PumpFound) { rowPump.Set(Mark.Bad, T("row_pump"), T("row_pump_missing")); problem = true; }
-            else rowPump.Set(Mark.Ok, T("row_pump"), F("row_pump_ok", s.PumpName));
+            if (!s.Installed) { Put(cellIcue, Mark.Bad, T("row_icue"), T("row_icue_missing")); problem = true; }
+            else Put(cellIcue, s.Running ? Mark.Ok : Mark.Warn, T("row_icue"), F(s.Running ? "row_icue_ok" : "row_icue_off", s.Version));
+            if (!s.PumpFound) { Put(cellPump, Mark.Bad, T("row_pump"), T("row_pump_missing")); problem = true; }
+            else Put(cellPump, Mark.Ok, T("row_pump"), F("row_pump_ok", s.PumpName));
 
             bool reset = s.PumpFound && c.Settings.Enabled && s.Percent != c.Settings.Percent && !c.Busy;
             if (s.PumpFound)
-                rowValue.Set(reset ? Mark.Warn : Mark.Ok, T("row_value"),
+                Put(cellValue, reset ? Mark.Warn : Mark.Ok, T("row_value"),
                     reset ? F("row_value_reset", s.Percent, c.Settings.Percent) : F("row_value_detail", s.Percent, s.Factory));
-            else rowValue.Set(Mark.Pending, T("row_value"), "");
+            else Put(cellValue, Mark.Pending, T("row_value"), "");
             if (reset) problem = true;
-            reapply.Text = T("reapply");
-            reapply.Visible = reset;
+            pop.Action.Text = T("reapply");
+            pop.ActionShown = reset;
 
-            if (!s.PumpUsesQuiet.HasValue) rowAssign.Set(Mark.Warn, T("row_assign"), T("row_assign_unknown"));
-            else if (s.PumpUsesQuiet.Value) rowAssign.Set(Mark.Ok, T("row_assign"), s.ActiveProfile.Length > 0 ? F("row_assign_ok", s.ActiveProfile) : "");
-            else { rowAssign.Set(Mark.Warn, T("row_assign"), T("row_assign_no")); problem = true; }
-            rowNote.Set(Mark.Warn, T("warning"), T("warning_text"));
+            if (!s.PumpUsesQuiet.HasValue) Put(cellAssign, Mark.Warn, T("row_assign"), T("row_assign_unknown"));
+            else if (s.PumpUsesQuiet.Value) Put(cellAssign, Mark.Ok, T("row_assign"), s.ActiveProfile.Length > 0 ? F("row_assign_ok", s.ActiveProfile) : "");
+            else { Put(cellAssign, Mark.Warn, T("row_assign"), T("row_assign_no")); problem = true; }
 
-            status.Title = T("status");
+            status.Title = T(hub ? "status_pump" : "status");
             status.Mark = problem ? Mark.Warn : Mark.Ok;
             status.Summary = problem ? T("needs_look")
                 : T("all_good") + " · " + (c.Settings.Enabled ? T("on") : T("off")) + " · " + s.Percent + " %";
-            if (problem) status.Expanded = true;
-            else if (!userOpenedStatus) status.Expanded = false;
             status.Invalidate();
+            pop.Invalidate();
 
             updates.Text = T("check_updates");
             report.Text = T("report");
             if (footer.Tag == null) footer.Text = "Version " + Paths.VersionText;
             Relayout();
+        }
+
+        static void Put(StatusPop.Cell cell, Mark m, string title, string detail) { cell.Mark = m; cell.Title = title; cell.Detail = detail ?? ""; }
+
+        void BindAura()
+        {
+            var a = c.Aura;
+            hub = a.Installed;
+            Text = hub ? T("hub_title") : Paths.AppName;
+            if (hub != hubIconShown)
+            {
+                hubIconShown = hub;
+                var old = Icon;
+                Icon = hub ? Art.HubIcon(32) : Art.MakeIcon(32, true);
+                if (old != null) old.Dispose();
+            }
+            auraCard.Visible = hub;
+            pumpPic.Visible = hub;
+            if (!hub) return;
+
+            auraTitle.Text = T("aura_title");
+            auraDesc.Text = T("aura_desc");
+            auraBtn.Text = T("aura_open");
+            foreach (var r in auraRows) r.Visible = false;
+            auraShown = 1;
+            if (a.Loaded && a.Devices.Count > 0)
+            {
+                // One line per device; the mainboard first.
+                var list = a.Devices.OrderBy(d => d.Gpu).Take(auraRows.Length).ToList();
+                for (int i = 0; i < list.Count; i++)
+                {
+                    auraRows[i].Set(Mark.Ok, T(list[i].Gpu ? "aura_gpu" : "aura_board"), F("aura_device", list[i].Name, list[i].Leds));
+                    auraRows[i].Visible = true;
+                }
+                auraShown = list.Count;
+            }
+            else
+            {
+                if (a.Loaded) auraRows[0].Set(Mark.Bad, T("aura_none"), T("aura_none_detail"));
+                else if (c.State.Running) auraRows[0].Set(Mark.Warn, T("aura_not_loaded"), T("aura_not_loaded_detail"));
+                else auraRows[0].Set(Mark.Pending, T("aura_icue_off"), T("aura_icue_off_detail"));
+                auraRows[0].Visible = true;
+            }
         }
 
         void Relayout()
@@ -393,11 +498,33 @@ namespace CapellixQuiet
             // No header: the window title already shows name and icon, so the card starts at the top.
             int pad = Pad, w = W - 2 * pad, ip = Theme.S(18), iw = w - 2 * ip;
             int y = pad;
+            int px = hub ? pumpPic.Width + Theme.S(12) : 0;   // room for the logo in front of the titles
+
+            if (hub)
+            {
+                int ay = ip;
+                auraPic.Location = new Point(ip, ay);
+                auraTitle.SetBounds(ip + px, ay, iw - px, 10); auraTitle.Fit();
+                auraTitle.Top = ay + (auraPic.Height - auraTitle.Height) / 2;
+                ay = Math.Max(auraPic.Bottom, auraTitle.Bottom) + Theme.S(6);
+                auraDesc.SetBounds(ip, ay, iw, 10); auraDesc.Fit(); ay = auraDesc.Bottom + Theme.S(10);
+                for (int i = 0; i < auraShown; i++)
+                {
+                    var r = auraRows[i];
+                    r.SetBounds(ip, ay, iw, 10); r.Fit(); ay = r.Bottom + Theme.S(6);
+                }
+                auraBtn.SetBounds(ip, ay + Theme.S(4), Theme.S(190), Theme.S(34));
+                ay = auraBtn.Bottom;
+                auraCard.SetBounds(pad, y, w, ay + ip);
+                y = auraCard.Bottom + Theme.S(12);
+            }
 
             int cy = ip;
-            toggle.Location = new Point(iw + ip - toggle.Width, cy);
-            title.SetBounds(ip, cy, iw - toggle.Width - Theme.S(10), 10); title.Fit();
-            cy = Math.Max(title.Bottom, toggle.Bottom) + Theme.S(6);
+            toggle.Location = new Point(iw + ip - toggle.Width, cy + (hub ? (pumpPic.Height - toggle.Height) / 2 : 0));
+            pumpPic.Location = new Point(ip, cy);
+            title.SetBounds(ip + px, cy, iw - px - toggle.Width - Theme.S(10), 10); title.Fit();
+            if (hub) title.Top = cy + (pumpPic.Height - title.Height) / 2;
+            cy = Math.Max(Math.Max(title.Bottom, toggle.Bottom), hub ? pumpPic.Bottom : 0) + Theme.S(6);
             desc.SetBounds(ip, cy, iw, 10); desc.Fit(); cy = desc.Bottom + Theme.S(12);
             // Level: label, slider with the value in yellow on its right.
             int lw = Theme.S(56);
@@ -408,23 +535,19 @@ namespace CapellixQuiet
             // The busy line takes the place of the hint, so the card keeps its height while iCUE restarts.
             levelHint.SetBounds(ip, cy, iw, 10); levelHint.Fit();
             int slot = levelHint.Height;
-            if (busyRow.Visible) { busyRow.SetBounds(ip, cy, iw, 10); busyRow.Fit(); slot = Math.Max(slot, busyRow.Height); }
-            levelHint.Visible = !busyRow.Visible;
+            if (c.Busy) { busyRow.SetBounds(ip, cy, iw, 10); busyRow.Fit(); slot = Math.Max(slot, busyRow.Height); }
+            levelHint.Visible = !c.Busy;
             cy += slot + Theme.S(2);
             card.SetBounds(pad, y, w, cy + ip);
             y = card.Bottom + Theme.S(12);
 
             status.SetBounds(pad, y, w, status.Height);
-            int bw = w - Theme.S(28), by = 0;
-            foreach (var r in new[] { rowIcue, rowPump, rowValue })
-            {
-                r.SetBounds(0, by, bw, 10); r.Fit(); by = r.Bottom + Theme.S(8);
-            }
-            if (reapply.Visible) { reapply.SetBounds(Theme.S(32), by, Theme.S(170), Theme.S(34)); by = reapply.Bottom + Theme.S(10); }
-            rowAssign.SetBounds(0, by, bw, 10); rowAssign.Fit(); by = rowAssign.Bottom + Theme.S(8);
-            rowNote.SetBounds(0, by, bw, 10); rowNote.Fit(); by = rowNote.Bottom;
-            status.SetBody(by);
             y = status.Bottom + Theme.S(14);
+            // The pop-up covers the pump card; if its points need more room it grows further up, never below the status line.
+            var home = card.Bounds;
+            pop.SetHome(home);
+            int need = Math.Min(pop.ContentHeight, card.Bottom - Theme.S(8));
+            if (need > home.Height) pop.SetHome(new Rectangle(home.X, card.Bottom - need, home.Width, need));
 
             updates.Location = new Point(pad, y);
             report.Location = new Point(updates.Right + Theme.S(16), y);

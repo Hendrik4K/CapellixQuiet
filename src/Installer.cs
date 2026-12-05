@@ -47,7 +47,7 @@ namespace CapellixQuiet
             var o = new InstallOptions { Percent = s.Percent, EnableFix = s.Enabled, StartMenu = File.Exists(Paths.StartMenuLink) };
             // Desktop icon: on, unless the user already chose (journal "desktop") and the icon is gone (turned off or deleted).
             // So "Change" and "Repair" never bring back an icon the user deleted; installs from before the icon get it.
-            o.Desktop = !File.Exists(Paths.InstalledExe) || File.Exists(Paths.DesktopLink) || !Journal.Read().Any(e => e[0] == "desktop");
+            o.Desktop = !File.Exists(Paths.InstalledExe) || File.Exists(Paths.DesktopLink) || Hub.HubLink != null || !Journal.Read().Any(e => e[0] == "desktop");
             using (var k = Registry.CurrentUser.OpenSubKey(Paths.RunKey)) o.Autostart = k != null && k.GetValue(Paths.AppName) != null;
             return o;
         }
@@ -94,6 +94,9 @@ namespace CapellixQuiet
             SetLink(Paths.StartMenuLink, o.StartMenu);
             SetLink(Paths.DesktopLink, o.Desktop);
             Journal.Add("desktop", o.Desktop ? "1" : "0");
+            // With IcueAuraBridge installed too, both share one puzzle icon ("RGB & Kühlung").
+            if (o.Desktop) Hub.SyncDesktop(Hub.ReadAura());
+            else { Hub.RemoveHubLink(); Hub.RestoreAuraLink(); }
             var on = new List<string>();
             if (o.Desktop) on.Add(Text.T("link_desktop"));
             if (o.StartMenu) on.Add(Text.T("link_startmenu"));
@@ -199,6 +202,8 @@ namespace CapellixQuiet
                 if (File.Exists(f[1])) File.Delete(f[1]);
             if (File.Exists(Paths.StartMenuLink)) File.Delete(Paths.StartMenuLink);
             if (File.Exists(Paths.DesktopLink)) File.Delete(Paths.DesktopLink);
+            Hub.RemoveHubLink();
+            Hub.RestoreAuraLink();
         }
 
         public static bool RemoveFiles()

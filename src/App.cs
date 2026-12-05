@@ -50,9 +50,7 @@ namespace CapellixQuiet
             iconOff = Art.MakeIcon(small, false);
             iconHub = Art.HubIcon(small);
 
-            var menu = new ContextMenuStrip();
-            tray.ContextMenuStrip = menu;
-            menu.Opening += delegate { BuildMenu(menu); };
+            BuildTrayMenu();
             tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowWindow(); };
             tray.BalloonTipClicked += delegate { if (Settings.Enabled) Apply(Settings.Percent, "after reset"); };
             tray.Icon = Settings.Enabled ? iconOn : iconOff;
@@ -64,7 +62,7 @@ namespace CapellixQuiet
             fileDebounce.Tick += delegate { fileDebounce.Stop(); Refresh(false); };
             auraPoll.Tick += delegate { auraPoll.Stop(); Refresh(true); };
             levelDebounce.Tick += delegate { levelDebounce.Stop(); if (Settings.Enabled) Apply(Settings.Percent, "level"); };
-            Text.Changed += delegate { UpdateTray(); };
+            Text.Changed += delegate { UpdateTray(); BuildTrayMenu(); };
 
             new Thread(() => WaitFor(showEvent, ShowWindow)) { IsBackground = true }.Start();
             new Thread(() => WaitFor(exitEvent, Quit)) { IsBackground = true }.Start();
@@ -85,16 +83,136 @@ namespace CapellixQuiet
             }
         }
 
-        void BuildMenu(ContextMenuStrip menu)
+        // ---- tray menu: version line with the update check on top, the app's own buttons in the middle, "Quit" at the foot ----
+
+        VersionItem versionItem;
+        Release offer;            // a newer release found by the last check
+        bool checking, downloading;
+        Image logoPump, logoHub;
+
+        string HeadText { get { return (Aura.Installed ? Text.T("hub_title") : Paths.AppName) + " " + Paths.VersionText; } }
+
+        // Built once and again after a language change; the old menu is disposed.
+        void BuildTrayMenu()
         {
-            menu.Items.Clear();
-            var toggle = new ToolStripMenuItem(Text.T("quiet_title")) { Checked = Settings.Enabled, Enabled = !Busy && State.PumpFound };
-            toggle.Click += delegate { SetEnabled(!Settings.Enabled); };
+            var previous = tray.ContextMenuStrip;
+            var menu = TrayMenu.Create();
+            var version = new VersionItem { Font = menu.Font };
+            versionItem = version;
+            menu.Items.Add(version);
+            menu.Items.Add(TrayMenu.Spacer());
+            var toggle = TrayMenu.Item("", delegate { SetEnabled(!Settings.Enabled); });
             menu.Items.Add(toggle);
-            menu.Items.Add(Text.T("tray_open"), null, delegate { ShowWindow(); });
-            if (Aura.Installed) menu.Items.Add(Text.T("aura_title") + ": " + Text.T("aura_open"), null, delegate { OpenAura(); });
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(Text.T("tray_quit"), null, delegate { Quit(); });
+            var open = TrayMenu.Item("", delegate { ShowWindow(); });
+            menu.Items.Add(open);
+            var aura = TrayMenu.Item(Text.T("aura_title") + ": " + Text.T("aura_open"), delegate { OpenAura(); });
+            menu.Items.Add(aura);
+            menu.Items.Add(TrayMenu.Spacer());
+            menu.Items.Add(TrayMenu.Exit(Text.T("tray_quit"), delegate { Quit(); }));
+
+            // A click on the version line checks for updates and keeps the menu open.
+            bool keepOpen = false;
+            menu.ItemClicked += (s, e) => { keepOpen = e.ClickedItem == version; };
+            menu.Closing += (s, e) => { if (keepOpen && e.CloseReason == ToolStripDropDownCloseReason.ItemClicked) e.Cancel = true; keepOpen = false; };
+            version.Click += delegate { CheckFromMenu(); };
+            version.UpdateClicked += InstallFromMenu;
+
+            menu.Opening += delegate
+            {
+                if (logoPump == null) { logoPump = Art.LogoPng(Theme.S(24)); logoHub = Art.LogoPng(Theme.S(24), Art.HubLogo); }
+                version.Logo = Aura.Installed ? logoHub : logoPump;
+                toggle.Text = Text.T(Settings.Enabled ? "menu_quiet_off" : "menu_quiet_on");
+                toggle.Enabled = !Busy && State.PumpFound;
+                open.Text = Text.F("menu_open", Aura.Installed ? Text.T("hub_title") : Paths.AppName);
+                aura.Visible = Aura.Installed;
+                if (!checking && !downloading) ShowVersionState(false);
+            };
+            tray.ContextMenuStrip = menu;
+            if (previous != null) previous.Dispose();
+        }
+
+        // Up to date: the version text. A newer release: named in yellow, with the download button.
+        void ShowVersionState(bool animate)
+        {
+            bool update = offer != null && offer.Version > Paths.Version;
+            string text = update ? Text.F("menu_update", Paths.Format(offer.Version)) : HeadText;
+            var tint = update ? TrayMenu.Amber : TrayMenu.Muted;
+            versionItem.ToolTipText = Text.T(update ? "menu_update_tip" : "menu_check_tip");
+            if (animate) versionItem.SlideTo(text, tint, update); else versionItem.Set(text, tint, update);
+        }
+
+        void CheckFromMenu()
+        {
+            if (checking || downloading) return;
+            checking = true;
+            var version = versionItem;
+            version.SlideTo(Text.T("menu_checking"), TrayMenu.Ink, false);
+            var clock = Stopwatch.StartNew();
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                Release r = null; Exception error = null;
+                try { r = Online.Latest(); } catch (Exception e) { error = e; }
+                int rest = 1300 - (int)clock.ElapsedMilliseconds;   // long enough to be seen
+                if (rest > 0) Thread.Sleep(rest);
+                try
+                {
+                    marshal.BeginInvoke((Action)(() =>
+                    {
+                        checking = false;
+                        if (version != versionItem) return;   // the menu was rebuilt meanwhile
+                        if (error != null)
+                        {
+                            Log.Write("Update check from the tray failed: " + error.Message);
+                            version.SlideTo(Text.T("menu_offline"), TrayMenu.Muted, false);
+                            After(2400, () => { if (!checking && version == versionItem) ShowVersionState(true); });
+                            return;
+                        }
+                        offer = r != null && r.Version != null && r.Version > Paths.Version ? r : null;
+                        ShowVersionState(true);
+                        if (offer == null) After(VersionItem.SlideMs, () => version.Glow());
+                    }));
+                }
+                catch { }
+            });
+        }
+
+        void InstallFromMenu()
+        {
+            var r = offer;
+            if (r == null || downloading) return;
+            downloading = true;
+            var version = versionItem;
+            version.SlideTo(Text.F("upd_loading", Paths.Format(r.Version)), TrayMenu.Amber, false);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string setup = null; Exception error = null;
+                try { setup = Online.Download(r); } catch (Exception e) { error = e; }
+                try
+                {
+                    marshal.BeginInvoke((Action)(() =>
+                    {
+                        downloading = false;
+                        if (error != null)
+                        {
+                            Log.Write("Update download from the tray failed: " + error.Message);
+                            version.SlideTo(Text.T("menu_offline"), TrayMenu.Muted, false);
+                            After(2400, () => { if (!checking && version == versionItem) ShowVersionState(true); });
+                            return;
+                        }
+                        Log.Write("Update " + Paths.Format(r.Version) + " downloaded from the tray, starting the setup.");
+                        Process.Start(new ProcessStartInfo(setup, "--update") { UseShellExecute = true });
+                        Quit();
+                    }));
+                }
+                catch { }
+            });
+        }
+
+        static void After(int ms, Action action)
+        {
+            var t = new FormsTimer { Interval = Math.Max(1, ms) };
+            t.Tick += delegate { t.Stop(); t.Dispose(); action(); };
+            t.Start();
         }
 
         public void ShowWindow()

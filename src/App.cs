@@ -265,13 +265,13 @@ namespace CapellixQuiet
     class MainWindow : Form
     {
         readonly Controller c;
-        readonly Header header = new Header();
+        readonly Flags flags = new Flags();
         readonly CardPanel card = new CardPanel();
         readonly Para title = new Para("") { TextFont = Theme.Font(12.5f, true), Color = Theme.Fore };
         readonly Switch toggle = new Switch { AutoToggle = false };
         readonly Para desc = new Para("");
         readonly Para levelLabel = new Para("") { TextFont = Theme.Font(9.5f, true), Color = Theme.Fore };
-        readonly Segments level = new Segments(Settings.Levels);
+        readonly Slider level = new Slider();
         readonly Para levelHint = new Para("") { TextFont = Theme.Font(8.5f, false) };
         readonly StatusRow busyRow = new StatusRow();
         readonly Section status = new Section();
@@ -293,7 +293,7 @@ namespace CapellixQuiet
         }
 
         int Pad { get { return Theme.S(20); } }
-        int W { get { return Theme.S(470); } }
+        int W { get { return Theme.S(540); } }   // same width as the setup
 
         public MainWindow(Controller controller)
         {
@@ -307,7 +307,7 @@ namespace CapellixQuiet
             Icon = Art.MakeIcon(32, true);
             AutoScaleMode = AutoScaleMode.None;
 
-            Controls.Add(header);
+            Controls.Add(flags);
             Controls.Add(card);
             card.Controls.Add(title); card.Controls.Add(toggle); card.Controls.Add(desc);
             card.Controls.Add(levelLabel); card.Controls.Add(level); card.Controls.Add(levelHint); card.Controls.Add(busyRow);
@@ -316,7 +316,7 @@ namespace CapellixQuiet
             status.Body.Controls.Add(rowAssign); status.Body.Controls.Add(reapply); status.Body.Controls.Add(rowNote);
             Controls.Add(updates); Controls.Add(report); Controls.Add(footer);
 
-            header.Flags.Picked += lang => c.SetLanguage(lang);
+            flags.Picked += lang => c.SetLanguage(lang);
             toggle.Toggled += delegate { c.SetEnabled(!c.Settings.Enabled); };
             level.Changed += delegate { c.SetLevel(level.Value); };
             reapply.Click += delegate { c.Apply(c.Settings.Percent, "apply again"); };
@@ -335,8 +335,7 @@ namespace CapellixQuiet
         {
             if (IsDisposed) return;
             var s = c.State;
-            header.Invalidate();
-            header.Flags.Invalidate();
+            flags.Invalidate();
             title.Text = T("quiet_title");
             desc.Text = T("quiet_desc");
             levelLabel.Text = T("level");
@@ -391,19 +390,27 @@ namespace CapellixQuiet
 
         void DoLayout()
         {
+            // No header: the window title already shows name and icon, so the card starts at the top.
             int pad = Pad, w = W - 2 * pad, ip = Theme.S(18), iw = w - 2 * ip;
-            header.SetBounds(pad, pad, w, Theme.S(64));
-            int y = header.Bottom + Theme.S(14);
+            int y = pad;
 
             int cy = ip;
             toggle.Location = new Point(iw + ip - toggle.Width, cy);
             title.SetBounds(ip, cy, iw - toggle.Width - Theme.S(10), 10); title.Fit();
             cy = Math.Max(title.Bottom, toggle.Bottom) + Theme.S(6);
-            desc.SetBounds(ip, cy, iw, 10); desc.Fit(); cy = desc.Bottom + Theme.S(14);
-            levelLabel.SetBounds(ip, cy, iw, 10); levelLabel.Fit(); cy = levelLabel.Bottom + Theme.S(6);
-            level.SetBounds(ip, cy, iw, Theme.S(34)); cy = level.Bottom + Theme.S(8);
-            levelHint.SetBounds(ip, cy, iw, 10); levelHint.Fit(); cy = levelHint.Bottom + Theme.S(4);
-            if (busyRow.Visible) { busyRow.SetBounds(ip, cy + Theme.S(6), iw, 10); busyRow.Fit(); cy = busyRow.Bottom; }
+            desc.SetBounds(ip, cy, iw, 10); desc.Fit(); cy = desc.Bottom + Theme.S(12);
+            // Level: label, slider with the value in yellow on its right.
+            int lw = Theme.S(56);
+            level.SetBounds(ip + lw, cy, iw - lw, Theme.S(30));
+            levelLabel.SetBounds(ip, cy, lw, 10); levelLabel.Fit();
+            levelLabel.Top = cy + (level.Height - levelLabel.Height) / 2;
+            cy = level.Bottom + Theme.S(4);
+            // The busy line takes the place of the hint, so the card keeps its height while iCUE restarts.
+            levelHint.SetBounds(ip, cy, iw, 10); levelHint.Fit();
+            int slot = levelHint.Height;
+            if (busyRow.Visible) { busyRow.SetBounds(ip, cy, iw, 10); busyRow.Fit(); slot = Math.Max(slot, busyRow.Height); }
+            levelHint.Visible = !busyRow.Visible;
+            cy += slot + Theme.S(2);
             card.SetBounds(pad, y, w, cy + ip);
             y = card.Bottom + Theme.S(12);
 
@@ -421,7 +428,8 @@ namespace CapellixQuiet
 
             updates.Location = new Point(pad, y);
             report.Location = new Point(updates.Right + Theme.S(16), y);
-            footer.SetBounds(report.Right + Theme.S(12), y + Theme.S(3), W - pad - report.Right - Theme.S(12), 10);
+            flags.Location = new Point(W - pad - flags.Width, y);
+            footer.SetBounds(report.Right + Theme.S(12), y + Theme.S(3), flags.Left - Theme.S(12) - report.Right - Theme.S(12), 10);
             footer.Fit();
             footer.Color = Theme.Muted;
             y = Math.Max(updates.Bottom, footer.Bottom) + pad;

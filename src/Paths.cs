@@ -28,6 +28,11 @@ namespace CapellixQuiet
         {
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName + ".lnk"); }
         }
+        // The user's own desktop (not the public one), so they can delete the icon without an admin prompt.
+        public static string DesktopLink
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), AppName + ".lnk"); }
+        }
 
         public static string Self { get { return Assembly.GetExecutingAssembly().Location; } }
 

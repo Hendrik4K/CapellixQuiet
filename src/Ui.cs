@@ -71,47 +71,58 @@ namespace CapellixQuiet
 
     enum Mark { None, Ok, Warn, Bad, Busy, Pending }
 
-    // Drawn pictures: app icon (droplet), status marks, flags.
+    // Pictures: the app icon (logo.ico, embedded by build.ps1), drawn status marks, flags.
     static class Art
     {
-        public static void Droplet(Graphics g, RectangleF r, Color fill)
+        static Icon Logo(int size)
         {
-            float cx = r.X + r.Width / 2, rad = r.Width * 0.30f, cy = r.Y + r.Height * 0.62f, top = r.Y + r.Height * 0.10f;
-            using (var p = new GraphicsPath())
+            using (var s = typeof(Art).Assembly.GetManifestResourceStream("logo.ico"))
+                return s == null ? (Icon)SystemIcons.Application.Clone() : new Icon(s, size, size);
+        }
+
+        // Icon.ToBitmap() turns the .ico's PNG entries into noise on .NET Framework, so pictures read the PNG directly:
+        // the entry with exactly this size, else the smallest larger one (scaled down), else the largest.
+        static Image LogoPng(int size)
+        {
+            using (var s = typeof(Art).Assembly.GetManifestResourceStream("logo.ico"))
             {
-                p.AddBezier(cx, top, cx + rad * 0.25f, top + r.Height * 0.18f, cx + rad, cy - rad * 0.9f, cx + rad, cy);
-                p.AddArc(cx - rad, cy - rad, rad * 2, rad * 2, 0, 180);
-                p.AddBezier(cx - rad, cy, cx - rad, cy - rad * 0.9f, cx - rad * 0.25f, top + r.Height * 0.18f, cx, top);
-                p.CloseFigure();
-                using (var b = new SolidBrush(fill)) g.FillPath(b, p);
+                if (s == null) return SystemIcons.Application.ToBitmap();
+                var data = new byte[s.Length];
+                s.Read(data, 0, data.Length);
+                int count = BitConverter.ToUInt16(data, 4), best = -1, bestSize = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    int e = 6 + 16 * i, w = data[e] == 0 ? 256 : data[e];
+                    bool better = best < 0 || (w >= size ? (bestSize < size || w < bestSize) : (bestSize < size && w > bestSize));
+                    if (better) { best = e; bestSize = w; }
+                }
+                int len = BitConverter.ToInt32(data, best + 8), off = BitConverter.ToInt32(data, best + 12);
+                return Image.FromStream(new MemoryStream(data, off, len));
             }
         }
 
-        // Droplet with two calm "quiet" waves.
+        // The logo at any size; switched off it is grey and a bit darker (tray icon when the app is off).
         public static Bitmap AppIcon(int size, bool on)
         {
             var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+            using (var src = LogoPng(size))
             using (var g = Graphics.FromImage(bmp))
             {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                var r = new RectangleF(0, 0, size, size);
-                using (var bg = new SolidBrush(Theme.Card))
-                using (var path = Theme.Round(new RectangleF(0.5f, 0.5f, size - 1, size - 1), size * 0.22f))
-                    g.FillPath(bg, path);
-                var drop = new RectangleF(size * 0.16f, size * 0.08f, size * 0.68f, size * 0.86f);
-                Droplet(g, drop, on ? Theme.Accent : Color.FromArgb(120, 124, 132));
-                if (size >= 24)
+                var dest = new Rectangle(0, 0, size, size);
+                if (on) { g.DrawImage(src, dest); return bmp; }
+                float k = 0.62f;
+                var grey = new ColorMatrix(new[] {
+                    new[] { 0.30f * k, 0.30f * k, 0.30f * k, 0, 0 },
+                    new[] { 0.59f * k, 0.59f * k, 0.59f * k, 0, 0 },
+                    new[] { 0.11f * k, 0.11f * k, 0.11f * k, 0, 0 },
+                    new[] { 0f, 0, 0, 1, 0 },
+                    new[] { 0f, 0, 0, 0, 1 } });
+                using (var attr = new ImageAttributes())
                 {
-                    float w = Math.Max(1.5f, size * 0.055f);
-                    using (var pen = new Pen(Theme.Card, w) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                    {
-                        for (int i = 0; i < 2; i++)
-                        {
-                            float y = size * (0.60f + i * 0.13f), x0 = size * 0.36f, x1 = size * 0.64f, h = size * 0.035f;
-                            g.DrawBezier(pen, x0, y, x0 + (x1 - x0) * 0.33f, y - h, x0 + (x1 - x0) * 0.66f, y + h, x1, y);
-                        }
-                    }
+                    attr.SetColorMatrix(grey);
+                    g.DrawImage(src, dest, 0, 0, src.Width, src.Height, GraphicsUnit.Pixel, attr);
                 }
             }
             return bmp;
@@ -120,36 +131,13 @@ namespace CapellixQuiet
         [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr handle);
         public static Icon MakeIcon(int size, bool on)
         {
-            using (var bmp = AppIcon(size, on))
+            if (on) return Logo(size);
+            using (var bmp = AppIcon(size, false))
             {
                 IntPtr h = bmp.GetHicon();
                 var icon = (Icon)Icon.FromHandle(h).Clone();
                 DestroyIcon(h);
                 return icon;
-            }
-        }
-
-        // Multi-size .ico with PNG entries (used by build.ps1 for the exe icon).
-        public static void WriteIco(string path)
-        {
-            int[] sizes = { 16, 20, 24, 32, 40, 48, 64, 256 };
-            var pngs = new List<byte[]>();
-            foreach (int s in sizes)
-                using (var bmp = AppIcon(s, true))
-                using (var ms = new MemoryStream()) { bmp.Save(ms, ImageFormat.Png); pngs.Add(ms.ToArray()); }
-            using (var fs = File.Create(path))
-            using (var w = new BinaryWriter(fs))
-            {
-                w.Write((short)0); w.Write((short)1); w.Write((short)sizes.Length);
-                int offset = 6 + 16 * sizes.Length;
-                for (int i = 0; i < sizes.Length; i++)
-                {
-                    w.Write((byte)(sizes[i] >= 256 ? 0 : sizes[i])); w.Write((byte)(sizes[i] >= 256 ? 0 : sizes[i]));
-                    w.Write((byte)0); w.Write((byte)0); w.Write((short)1); w.Write((short)32);
-                    w.Write(pngs[i].Length); w.Write(offset);
-                    offset += pngs[i].Length;
-                }
-                foreach (var p in pngs) w.Write(p);
             }
         }
 
@@ -246,7 +234,6 @@ namespace CapellixQuiet
     class Btn : DrawnControl
     {
         public bool Primary;
-        public string Sub;   // optional second line
         public Btn(string text, bool primary)
         {
             Text = text; Primary = primary; Cursor = Cursors.Hand; TabStop = true;
@@ -274,16 +261,7 @@ namespace CapellixQuiet
                     using (var pen = new Pen(Focused ? Theme.Accent : Theme.Line)) g.DrawPath(pen, p);
             }
             var flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
-            if (string.IsNullOrEmpty(Sub))
-                TextRenderer.DrawText(g, Text, Theme.Font(10, true), ClientRectangle, text, flags);
-            else
-            {
-                var top = new Rectangle(Theme.S(14), Theme.S(8), Width - Theme.S(28), Height / 2 - Theme.S(6));
-                var bottom = new Rectangle(Theme.S(14), Height / 2, Width - Theme.S(28), Height / 2 - Theme.S(8));
-                var lf = TextFormatFlags.Left | TextFormatFlags.Bottom | TextFormatFlags.EndEllipsis;
-                TextRenderer.DrawText(g, Text, Theme.Font(10.5f, true), top, text, lf);
-                TextRenderer.DrawText(g, Sub, Theme.Font(9, false), bottom, Primary ? Color.FromArgb(70, 60, 0) : Theme.Muted, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.EndEllipsis);
-            }
+            TextRenderer.DrawText(g, Text, Theme.Font(10, true), ClientRectangle, text, flags);
         }
     }
 
@@ -348,54 +326,83 @@ namespace CapellixQuiet
         }
     }
 
-    // Row of small buttons, one selected (the level).
-    class Segments : DrawnControl
+    // Level slider: drag, click on the track or use the arrow keys. The value stands in yellow to the right.
+    // Changed fires once on release (or per key press), so the app restarts iCUE only once per change.
+    class Slider : DrawnControl
     {
-        readonly int[] values;
-        int selected;
+        int val = 60, start;
+        bool dragging;
+        public int Min = Settings.MinPercent, Max = Settings.MaxPercent;
         public event EventHandler Changed;
-        public Segments(int[] values) { this.values = values; Height = Theme.S(34); Cursor = Cursors.Hand; }
+        public Slider() { Height = Theme.S(30); Cursor = Cursors.Hand; TabStop = true; }
+
         public int Value
         {
-            get { return values[selected]; }
-            set { int i = Array.IndexOf(values, value); if (i < 0) i = Array.IndexOf(values, 60); selected = Math.Max(0, i); Invalidate(); }
+            get { return val; }
+            set { if (dragging) return; val = Clamp(value); Invalidate(); }
         }
-        Rectangle Cell(int i)
+
+        int Clamp(int v) { return Math.Max(Min, Math.Min(Max, v)); }
+        int ValueW { get { return Theme.S(58); } }
+        int Knob { get { return Theme.S(18); } }
+        RectangleF Track
         {
-            int gap = Theme.S(6), w = (Width - gap * (values.Length - 1)) / values.Length;
-            return new Rectangle(i * (w + gap), 0, w, Height - 1);
+            get
+            {
+                float l = Knob / 2f + 1, r = Width - ValueW - Knob / 2f - 1;
+                return new RectangleF(l, Height / 2f - Theme.S(2), Math.Max(1, r - l), Theme.S(4));
+            }
         }
-        protected override void OnMouseClick(MouseEventArgs e)
+        float X(int v) { var t = Track; return t.X + t.Width * (v - Min) / (float)(Max - Min); }
+        int At(int x) { var t = Track; return Clamp((int)Math.Round(Min + (x - t.X) / t.Width * (Max - Min))); }
+        void SetVal(int v) { v = Clamp(v); if (v != val) { val = v; Invalidate(); } }
+        void Commit() { var h = Changed; if (h != null) h(this, EventArgs.Empty); }
+
+        protected override void OnMouseDown(MouseEventArgs e)
         {
-            base.OnMouseClick(e);
+            base.OnMouseDown(e);
+            if (!Enabled || e.Button != MouseButtons.Left || e.X > Width - ValueW) return;
+            Focus();
+            dragging = true; start = val;
+            SetVal(At(e.X));
+        }
+        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); if (dragging) SetVal(At(e.X)); }
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (!dragging) return;
+            dragging = false;
+            if (val != start) Commit();
+            Invalidate();
+        }
+        protected override bool IsInputKey(Keys k) { return k == Keys.Left || k == Keys.Right || k == Keys.Up || k == Keys.Down || base.IsInputKey(k); }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
             if (!Enabled) return;
-            for (int i = 0; i < values.Length; i++)
-                if (Cell(i).Contains(e.Location) && i != selected)
-                {
-                    selected = i; Invalidate();
-                    var h = Changed; if (h != null) h(this, EventArgs.Empty);
-                }
+            int d = e.KeyCode == Keys.Left || e.KeyCode == Keys.Down ? -1 : e.KeyCode == Keys.Right || e.KeyCode == Keys.Up ? 1 : 0;
+            if (d != 0 && Clamp(val + d) != val) { SetVal(val + d); Commit(); }
         }
-        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); Invalidate(); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.Clear(ParentBack);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            Point m = PointToClient(MousePosition);
-            for (int i = 0; i < values.Length; i++)
-            {
-                var c = Cell(i);
-                bool sel = i == selected, hov = hover && c.Contains(m);
-                Color fill = sel ? (Enabled ? Theme.Accent : Theme.Line) : hov ? Theme.CardHi : Theme.Card;
-                using (var p = Theme.Round(c, Theme.S(7)))
-                {
-                    using (var b = new SolidBrush(fill)) g.FillPath(b, p);
-                    if (!sel) using (var pen = new Pen(Theme.Line)) g.DrawPath(pen, p);
-                }
-                TextRenderer.DrawText(g, values[i] + " %", Theme.Font(9.5f, sel), c, sel ? Theme.OnAccent : Enabled ? Theme.Fore : Theme.Muted,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            }
+            var t = Track;
+            float x = X(val);
+            using (var p = Theme.Round(t, t.Height / 2))
+            using (var b = new SolidBrush(Theme.Line)) g.FillPath(b, p);
+            using (var p = Theme.Round(new RectangleF(t.X, t.Y, Math.Max(t.Height, x - t.X), t.Height), t.Height / 2))
+            using (var b = new SolidBrush(Enabled ? Theme.Accent : Theme.Muted)) g.FillPath(b, p);
+            var k = new RectangleF(x - Knob / 2f, Height / 2f - Knob / 2f, Knob, Knob);
+            Color knob = !Enabled ? Theme.Muted : dragging || hover ? Theme.AccentHi : Theme.Accent;
+            using (var b = new SolidBrush(knob)) g.FillEllipse(b, k);
+            if (Focused) using (var pen = new Pen(Theme.Fore)) g.DrawEllipse(pen, k);
+            TextRenderer.DrawText(g, val + " %", Theme.Font(12, true), new Rectangle(Width - ValueW, 0, ValueW, Height),
+                Enabled ? Theme.Accent : Theme.Muted, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
     }
 
@@ -455,7 +462,7 @@ namespace CapellixQuiet
         }
     }
 
-    // DE/EN flags in the header.
+    // DE/EN flags, top right of every page.
     class Flags : DrawnControl
     {
         public event Action<string> Picked;
@@ -483,33 +490,6 @@ namespace CapellixQuiet
             }
         }
         static string Text_Lang { get { return CapellixQuiet.Text.Lang; } }
-    }
-
-    // Header used by app and setup: icon, name, one sentence, flags.
-    class Header : DrawnControl
-    {
-        public readonly Flags Flags = new Flags();
-        public Header()
-        {
-            Height = Theme.S(64);
-            Controls.Add(Flags);
-        }
-        protected override void OnResize(EventArgs e)
-        {
-            base.OnResize(e);
-            Flags.Location = new Point(Width - Flags.Width, Theme.S(6));
-        }
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics;
-            g.Clear(ParentBack);
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            using (var icon = Art.AppIcon(Theme.S(48), true)) g.DrawImage(icon, 0, Theme.S(4));
-            int x = Theme.S(62);
-            TextRenderer.DrawText(g, Paths.AppName, Theme.Font(15, true), new Point(x, Theme.S(4)), Theme.Fore, TextFormatFlags.NoPadding);
-            TextRenderer.DrawText(g, CapellixQuiet.Text.T("tagline"), Theme.Font(9.5f, false),
-                new Rectangle(x, Theme.S(36), Width - x - Flags.Width - Theme.S(8), Theme.S(24)), Theme.Muted, TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
-        }
     }
 
     // A rounded card. Children are placed by the owner.

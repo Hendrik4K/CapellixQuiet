@@ -13,15 +13,11 @@ namespace CapellixQuiet
     //   --setup        setup (Apps & Features "Change")
     //   --uninstall    setup on its remove page (Apps & Features "Uninstall")
     //   --update       setup that updates straight away (started by the app's update check)
-    //   --write-icon   build helper: writes the .ico and exits
     static class Program
     {
         [STAThread]
         static int Main(string[] args)
         {
-            int iconAt = Array.FindIndex(args, a => a.Equals("--write-icon", StringComparison.OrdinalIgnoreCase));
-            if (iconAt >= 0 && iconAt + 1 < args.Length) { Art.WriteIco(args[iconAt + 1]); return 0; }
-
             Func<string, bool> has = name => args.Any(a => a.Equals(name, StringComparison.OrdinalIgnoreCase));
             bool fromTemp = has("--from-temp");
 
@@ -47,7 +43,12 @@ namespace CapellixQuiet
             if (mode == null && (Paths.IsInstalledCopy || has("--app") || has("--autostart")))
                 RunApp(!has("--autostart"));
             else
-                Application.Run(new SetupWindow(mode));
+            {
+                // The setup follows Windows light/dark; --theme dark|light forces one (for screenshots).
+                int ti = Array.FindIndex(args, x => x.Equals("--theme", StringComparison.OrdinalIgnoreCase));
+                Wizard.Theme.Init(ti >= 0 && ti + 1 < args.Length ? args[ti + 1].ToLowerInvariant() : null);
+                Application.Run(new Wizard.SetupWindow(mode));
+            }
 
             if (fromTemp) DeleteSelfLater();
             return 0;

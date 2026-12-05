@@ -15,7 +15,6 @@ namespace CapellixQuiet
         public string Lang = "";
 
         public const int MinPercent = 50, MaxPercent = 70;
-        public static readonly int[] Levels = { 50, 55, 60, 65, 70 };
 
         public static Settings Load()
         {

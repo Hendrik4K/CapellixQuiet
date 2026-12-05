@@ -12,7 +12,7 @@ namespace CapellixQuiet
 {
     class InstallOptions
     {
-        public bool StartMenu = true, Autostart = true, EnableFix = true;
+        public bool StartMenu = true, Desktop = true, Autostart = true, EnableFix = true;
         public int Percent = 60;
     }
 
@@ -45,6 +45,9 @@ namespace CapellixQuiet
         {
             var s = Settings.Load();
             var o = new InstallOptions { Percent = s.Percent, EnableFix = s.Enabled, StartMenu = File.Exists(Paths.StartMenuLink) };
+            // Desktop icon: on, unless the user already chose (journal "desktop") and the icon is gone (turned off or deleted).
+            // So "Change" and "Repair" never bring back an icon the user deleted; installs from before the icon get it.
+            o.Desktop = !File.Exists(Paths.InstalledExe) || File.Exists(Paths.DesktopLink) || !Journal.Read().Any(e => e[0] == "desktop");
             using (var k = Registry.CurrentUser.OpenSubKey(Paths.RunKey)) o.Autostart = k != null && k.GetValue(Paths.AppName) != null;
             return o;
         }
@@ -85,9 +88,20 @@ namespace CapellixQuiet
             Journal.Add("file", Paths.InstalledExe);
         }
 
-        public static void SetStartMenu(bool on)
+        // Start menu entry (makes the app show up in Windows search) and desktop icon; both open the app.
+        public static string SetShortcuts(InstallOptions o)
         {
-            string link = Paths.StartMenuLink;
+            SetLink(Paths.StartMenuLink, o.StartMenu);
+            SetLink(Paths.DesktopLink, o.Desktop);
+            Journal.Add("desktop", o.Desktop ? "1" : "0");
+            var on = new List<string>();
+            if (o.Desktop) on.Add(Text.T("link_desktop"));
+            if (o.StartMenu) on.Add(Text.T("link_startmenu"));
+            return on.Count == 0 ? Text.T("off") : string.Join(" · ", on.ToArray());
+        }
+
+        static void SetLink(string link, bool on)
+        {
             if (!on) { if (File.Exists(link)) File.Delete(link); return; }
             Type t = Type.GetTypeFromProgID("WScript.Shell");
             object shell = Activator.CreateInstance(t);
@@ -184,6 +198,7 @@ namespace CapellixQuiet
             foreach (var f in entries.Where(e => e[0] == "link" && e.Length >= 2))
                 if (File.Exists(f[1])) File.Delete(f[1]);
             if (File.Exists(Paths.StartMenuLink)) File.Delete(Paths.StartMenuLink);
+            if (File.Exists(Paths.DesktopLink)) File.Delete(Paths.DesktopLink);
         }
 
         public static bool RemoveFiles()

@@ -14,23 +14,12 @@ $bin = Join-Path $root 'bin'
 $obj = Join-Path $root 'obj'
 New-Item -ItemType Directory -Force $bin, $obj | Out-Null
 $out = Join-Path $bin 'CapellixQuiet.exe'
-$ico = Join-Path $obj 'CapellixQuiet.ico'
+$ico = Join-Path $root 'src\logo.ico'     # the logo (exe icon, and embedded as a resource for windows and tray)
 
-function Compile([string]$target, [string]$icon) {
-    $cscArgs = @('/nologo', '/codepage:65001', '/target:winexe', '/platform:anycpu', '/optimize+',
-              "/win32manifest:$root\src\App.manifest", "/out:$target") + $refs
-    if ($icon) { $cscArgs += "/win32icon:$icon" }
-    & $csc @cscArgs $sources
-    if ($LASTEXITCODE) { throw 'Kompilierung fehlgeschlagen.' }
-}
-
-# Pass 1 draws the icon (the same droplet the app uses), pass 2 builds the exe with it.
-$stage = Join-Path $obj 'stage1.exe'
-Compile $stage $null
-$p = Start-Process -FilePath $stage -ArgumentList '--write-icon', "`"$ico`"" -Wait -PassThru -WindowStyle Hidden
-if ($p.ExitCode -or -not (Test-Path $ico)) { throw 'Symbol konnte nicht erzeugt werden.' }
-Compile $out $ico
-Remove-Item $stage -Force
+$cscArgs = @('/nologo', '/codepage:65001', '/target:winexe', '/platform:anycpu', '/optimize+',
+             "/win32manifest:$root\src\App.manifest", "/win32icon:$ico", "/resource:$ico,logo.ico", "/out:$out") + $refs
+& $csc @cscArgs $sources
+if ($LASTEXITCODE) { throw 'Kompilierung fehlgeschlagen.' }
 $version = (Get-Item $out).VersionInfo.FileVersion
 Write-Host "Gebaut: $out ($version)"
 

@@ -254,6 +254,18 @@ namespace CapellixQuiet
         {
             if (step == null) step = delegate { };
             var s = Read();
+            // Right after an iCUE restart the pump isn't in the file yet for a few seconds: wait up to 30 s.
+            if ((!s.ConfigExists || !s.PumpFound) && IcueStartedWithin(TimeSpan.FromSeconds(90)))
+            {
+                step(Text.T("step_icue_wait"));
+                var until = DateTime.UtcNow.AddSeconds(30);
+                while ((!s.ConfigExists || !s.PumpFound) && DateTime.UtcNow < until)
+                {
+                    Thread.Sleep(1000);
+                    s = Read();
+                }
+                Log.Write("Waited for iCUE start-up (" + reason + "): pump found " + s.PumpFound);
+            }
             if (!s.ConfigExists) throw new InvalidOperationException(Text.T("err_no_config"));
             if (!s.PumpFound) throw new InvalidOperationException(Text.T("row_pump_missing"));
             if (s.Presets.All(p => p.Percent == percent))
@@ -281,6 +293,17 @@ namespace CapellixQuiet
             var after = Read();
             Log.Write("Quiet preset now " + after.Percent + " % (target " + percent + " %), iCUE running: " + after.Running);
             return after;
+        }
+
+        static bool IcueStartedWithin(TimeSpan span)
+        {
+            foreach (var p in Process.GetProcessesByName("iCUE"))
+            {
+                try { if (DateTime.Now - p.StartTime < span) return true; }
+                catch { }
+                finally { p.Dispose(); }
+            }
+            return false;
         }
 
         static void Write(IcueState s, int percent, string reason)

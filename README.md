@@ -1,4 +1,6 @@
-# CapellixQuiet – a quieter pump for the iCUE ELITE CAPELLIX <a href="README.md"><img align="right" src="docs/flag-gb.svg" height="22" alt="English" title="English"></a><a href="README.de.md"><img align="right" src="docs/flag-de.svg" height="22" alt="Deutsch" title="Deutsch"></a><img align="right" src="docs/sprache.svg" height="22" alt="Language" title="Choose language">
+<p align="right"><a href="README.de.md"><img src="docs/flag-de.svg" height="22" alt="Deutsch" title="Deutsch"></a>&nbsp;<a href="README.md"><img src="docs/flag-gb.svg" height="22" alt="English" title="English"></a></p>
+
+# CapellixQuiet – a quieter pump for the iCUE ELITE CAPELLIX
 
 **Your Corsair ELITE CAPELLIX pump at about 2000 instead of 2250 RPM in "Quiet". One switch, on and off.**
 
@@ -6,7 +8,9 @@
 
 Even in its "Quiet" preset, the pump of the iCUE ELITE CAPELLIX coolers runs at about 2250 RPM, and many people hear it. iCUE offers no lower setting. Since 2021, users in the [Corsair forum](https://forum.corsair.com/forums/topic/164839-request-icue-elite-capellix-lower-rpm-2000-rpm-for-quiet-profile-via-firmware/page/10/#comment-997816) have lowered the value behind "Quiet" in an iCUE file by hand. CapellixQuiet does exactly that for you: cleanly, with a backup, switchable on and off, and fully undoable.
 
-**⬇ [Download for Windows](https://github.com/Hendrik4K/CapellixQuiet/releases/latest)** (free, GPL-2.0)
+<p align="center"><a href="https://github.com/Hendrik4K/CapellixQuiet/releases/latest/download/CapellixQuiet-Setup.exe"><img src="docs/badges/download-windows.svg" height="64" alt="Download for Windows 10 / 11"></a></p>
+
+<p align="center"><img src="docs/setup-demo-en.gif" width="820" alt="Demo: download CapellixQuiet-Setup.exe from GitHub, run the quick setup, open the app and switch it on: the pump slows from about 2250 to 2000 RPM"></p>
 
 > **Note.** Corsair advises against running the pump slower. Many people have done so since 2021 without trouble, but keep an eye on your temperatures. Tested so far with an H115i ELITE CAPELLIX and iCUE 4.33.
 
@@ -16,7 +20,7 @@ Even in its "Quiet" preset, the pump of the iCUE ELITE CAPELLIX coolers runs at 
 1. **Download `CapellixQuiet-Setup.exe`** under **Releases** (on the right).
 2. **Start it.** It checks first, without changing anything: Windows, iCUE, the pump, the current "Quiet" value and whether your pump uses "Quiet".
 3. **Click "Quick setup (recommended)".** The list above the button says what will happen. No admin prompt.
-4. **Done.** The setup checks that everything runs and shows **"Up and running."**. The app's droplet icon sits in the notification area: yellow means on, grey means off.
+4. **Done.** The setup checks that everything runs and shows **"Up and running."**. The app's icon (a yellow water drop in a coloured ring) sits in the notification area: in colour means on, grey means off.
 5. **In iCUE, set the pump to "Quiet"** under Cooling if it isn't already. The new value only takes effect there.
 
 **Feeling laid-back?** Just hand this prompt to your AI agent (e.g. Claude Code or Codex on your PC). It only checks first and asks you before changing anything.
@@ -89,6 +93,8 @@ Everything is set in the app: switch, level, and via the setup (**Change**) auto
 .\build.ps1            # -> bin\CapellixQuiet.exe
 .\build.ps1 -Package   # -> dist\CapellixQuiet-Setup.exe (+ .sha256)
 ```
+
+**Release:** upload `dist\CapellixQuiet-Setup.exe` and `.sha256` under exactly these names, with no version number in the file name. The download button at the top points to `releases/latest/download/CapellixQuiet-Setup.exe` and breaks otherwise.
 
 </details>
 

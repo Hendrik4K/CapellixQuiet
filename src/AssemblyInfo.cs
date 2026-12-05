@@ -6,5 +6,5 @@ using System.Reflection;
 [assembly: AssemblyProduct("CapellixQuiet")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 Hendrik4K")]
 // Date version YY.MM.DD, a fourth number for a second build on the same day (26.12.04.2).
-[assembly: AssemblyVersion("26.12.4.2")]
-[assembly: AssemblyFileVersion("26.12.4.2")]
+[assembly: AssemblyVersion("26.12.5.0")]
+[assembly: AssemblyFileVersion("26.12.5.0")]

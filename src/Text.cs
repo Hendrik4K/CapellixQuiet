@@ -119,7 +119,7 @@ namespace CapellixQuiet
             { "menu_quiet_off", new[] { "Leise Pumpe ausschalten", "Turn quiet pump off" } },
             { "menu_checking", new[] { "Suche nach Updates …", "Checking for updates …" } },
             { "menu_offline", new[] { "Prüfung nicht möglich (offline?)", "Check not possible (offline?)" } },
-            { "menu_update", new[] { "Version {0} verfügbar", "Version {0} available" } },
+            { "menu_update", new[] { "Update auf {0}", "Update to {0}" } },
             { "menu_check_tip", new[] { "Klicken: nach Updates suchen", "Click: check for updates" } },
             { "menu_update_tip", new[] { "Knopf rechts: Update laden und installieren", "Button on the right: download and install the update" } },
             { "reset_title", new[] { "iCUE hat die Pumpe zurückgesetzt", "iCUE reset the pump" } },

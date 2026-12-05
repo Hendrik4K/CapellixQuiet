@@ -193,16 +193,25 @@ namespace CapellixQuiet
             get { int s = Theme.S(28); return new Rectangle(TrayMenu.VisibleWidth(this) - Theme.S(12) - s, (Height - 1 - s) / 2, s, s); }
         }
 
-        // Only a left click on the button installs; a click on the text only checks again.
-        protected override void OnMouseUp(MouseEventArgs e)
+        // Only a left click on the button installs; a click on the text only checks again. WinForms raises Click
+        // before MouseUp, so where the press landed is noted on MouseDown and decided in OnClick.
+        bool pressOnButton;
+        protected override void OnMouseDown(MouseEventArgs e)
         {
-            if (ShowUpdate && e.Button == MouseButtons.Left && UpdateButton.Contains(e.Location))
+            pressOnButton = ShowUpdate && e.Button == MouseButtons.Left && UpdateButton.Contains(e.Location);
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnClick(EventArgs e)
+        {
+            if (pressOnButton)
             {
+                pressOnButton = false;
                 var h = UpdateClicked;
                 if (h != null) h();
                 return;
             }
-            base.OnMouseUp(e);
+            base.OnClick(e);
         }
 
         protected override void OnPaint(PaintEventArgs e)

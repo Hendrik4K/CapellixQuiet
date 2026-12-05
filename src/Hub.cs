@@ -35,6 +35,7 @@ namespace CapellixQuiet
     static class Hub
     {
         public const string AuraName = "IcueAuraBridge";
+        public const string AuraRepo = "Hendrik4K/IcueAuraBridge";
         public const string EventName = "Hendrik4K.CapellixQuiet.Hub";   // Aura's setup sets it after installing or removing
         const string AuraUninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + AuraName;
         static readonly string[] Names = { "RGB & Kühlung", "RGB & Cooling" };   // desktop icon in either language

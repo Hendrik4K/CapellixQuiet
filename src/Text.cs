@@ -120,6 +120,8 @@ namespace CapellixQuiet
             { "menu_checking", new[] { "Suche nach Updates …", "Checking for updates …" } },
             { "menu_offline", new[] { "Prüfung nicht möglich (offline?)", "Check not possible (offline?)" } },
             { "menu_update", new[] { "Update auf {0}", "Update to {0}" } },
+            { "menu_aura_update", new[] { "ASUS-RGB-Update {0}", "ASUS RGB update {0}" } },
+            { "menu_aura_tip", new[] { "Knopf rechts: IcueAuraBridge-Setup laden und starten", "Button on the right: download and start the IcueAuraBridge setup" } },
             { "menu_check_tip", new[] { "Klicken: nach Updates suchen", "Click: check for updates" } },
             { "menu_update_tip", new[] { "Knopf rechts: Update laden und installieren", "Button on the right: download and install the update" } },
             { "reset_title", new[] { "iCUE hat die Pumpe zurückgesetzt", "iCUE reset the pump" } },

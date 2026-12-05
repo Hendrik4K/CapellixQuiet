@@ -87,6 +87,7 @@ namespace CapellixQuiet
 
         VersionItem versionItem;
         Release offer;            // a newer release found by the last check
+        Release auraOffer;        // the newest IcueAuraBridge release, checked too while both share this menu
         bool checking, downloading;
         Image logoPump, logoHub;
 
@@ -135,16 +136,25 @@ namespace CapellixQuiet
         void ShowVersionState(bool animate)
         {
             bool update = offer != null && offer.Version > Paths.Version;
-            string text = update ? Text.F("menu_update", Paths.Format(offer.Version)) : HeadText;
-            var tint = update ? TrayMenu.Amber : TrayMenu.Muted;
-            versionItem.ToolTipText = Text.T(update ? "menu_update_tip" : "menu_check_tip");
-            if (animate) versionItem.SlideTo(text, tint, update); else versionItem.Set(text, tint, update);
+            bool aura = !update && AuraNewer(auraOffer);   // this app first, then IcueAuraBridge
+            string text = update ? Text.F("menu_update", offer.Shown) : aura ? Text.F("menu_aura_update", auraOffer.Shown) : HeadText;
+            var tint = update || aura ? TrayMenu.Amber : TrayMenu.Muted;
+            versionItem.ToolTipText = Text.T(update ? "menu_update_tip" : aura ? "menu_aura_tip" : "menu_check_tip");
+            if (animate) versionItem.SlideTo(text, tint, update || aura); else versionItem.Set(text, tint, update || aura);
+        }
+
+        bool AuraNewer(Release r)
+        {
+            if (r == null || r.Version == null || !Aura.Installed) return false;
+            var have = Paths.Parse(Aura.Version);
+            return have != null && r.Version > have;
         }
 
         void CheckFromMenu()
         {
             if (checking || downloading) return;
             checking = true;
+            bool withAura = Aura.Installed;
             var version = versionItem;
             version.SlideTo(Text.T("menu_checking"), TrayMenu.Ink, false);
             var clock = Stopwatch.StartNew();
@@ -152,6 +162,10 @@ namespace CapellixQuiet
             {
                 Release r = null; Exception error = null;
                 try { r = Online.Latest(); } catch (Exception e) { error = e; }
+                Release a = null;
+                if (withAura && error == null)
+                    try { a = Online.Latest(Hub.AuraRepo); }
+                    catch (Exception e) { Log.Write("IcueAuraBridge update check from the tray failed: " + e.Message); }
                 int rest = 1300 - (int)clock.ElapsedMilliseconds;   // long enough to be seen
                 if (rest > 0) Thread.Sleep(rest);
                 try
@@ -168,8 +182,9 @@ namespace CapellixQuiet
                             return;
                         }
                         offer = r != null && r.Version != null && r.Version > Paths.Version ? r : null;
+                        auraOffer = a;
                         ShowVersionState(true);
-                        if (offer == null) After(VersionItem.SlideMs, () => version.Glow());
+                        if (offer == null && !AuraNewer(auraOffer)) After(VersionItem.SlideMs, () => version.Glow());
                     }));
                 }
                 catch { }
@@ -178,11 +193,11 @@ namespace CapellixQuiet
 
         void InstallFromMenu()
         {
-            var r = offer;
+            var r = offer != null && offer.Version > Paths.Version ? offer : AuraNewer(auraOffer) ? auraOffer : null;
             if (r == null || downloading) return;
             downloading = true;
             var version = versionItem;
-            version.SlideTo(Text.F("upd_loading", Paths.Format(r.Version)), TrayMenu.Amber, false);
+            version.SlideTo(Text.F("upd_loading", r.Shown), TrayMenu.Amber, false);
             ThreadPool.QueueUserWorkItem(delegate
             {
                 string setup = null; Exception error = null;
@@ -199,7 +214,16 @@ namespace CapellixQuiet
                             After(2400, () => { if (!checking && version == versionItem) ShowVersionState(true); });
                             return;
                         }
-                        Log.Write("Update " + Paths.Format(r.Version) + " downloaded from the tray, starting the setup.");
+                        if (r.IsAura)
+                        {
+                            // IcueAuraBridge's own setup takes over (it asks for admin rights); this app keeps running.
+                            Log.Write("IcueAuraBridge " + r.Shown + " downloaded from the tray, starting its setup.");
+                            Process.Start(new ProcessStartInfo(setup) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(setup) });
+                            auraOffer = null;
+                            ShowVersionState(true);
+                            return;
+                        }
+                        Log.Write("Update " + r.Shown + " downloaded from the tray, starting the setup.");
                         Process.Start(new ProcessStartInfo(setup, "--update") { UseShellExecute = true });
                         Quit();
                     }));

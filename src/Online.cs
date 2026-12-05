@@ -11,6 +11,9 @@ namespace CapellixQuiet
     {
         public Version Version;
         public string Tag, SetupUrl;
+        public string Repo = Paths.Repo;   // this app, or IcueAuraBridge when both share the tray menu
+        public bool IsAura { get { return Repo != Paths.Repo; } }
+        public string Shown { get { return IsAura ? Tag.TrimStart('v', 'V') : Paths.Format(Version); } }
     }
 
     // Update check against GitHub releases and "Report a problem". Only runs on a click.
@@ -19,10 +22,12 @@ namespace CapellixQuiet
         const string Agent = "CapellixQuiet-Updater";
 
         // null = no release published yet.
-        public static Release Latest()
+        public static Release Latest() { return Latest(Paths.Repo); }
+
+        public static Release Latest(string repo)
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            var req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/" + Paths.Repo + "/releases/latest");
+            var req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/" + repo + "/releases/latest");
             req.UserAgent = Agent;
             req.Accept = "application/vnd.github+json";
             req.Timeout = 15000;
@@ -44,6 +49,7 @@ namespace CapellixQuiet
             if (!tag.Success) return null;
             return new Release
             {
+                Repo = repo,
                 Tag = tag.Groups["v"].Value,
                 Version = Paths.Parse(tag.Groups["v"].Value),
                 SetupUrl = url.Success ? url.Groups["u"].Value : null
@@ -53,17 +59,17 @@ namespace CapellixQuiet
         public static string Download(Release r)
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            if (r.SetupUrl == null || !r.SetupUrl.StartsWith("https://github.com/" + Paths.Repo + "/releases/download/", StringComparison.OrdinalIgnoreCase))
+            if (r.SetupUrl == null || !r.SetupUrl.StartsWith("https://github.com/" + r.Repo + "/releases/download/", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("No setup file in the release.");
             string dir = Path.Combine(Path.GetTempPath(), "CapellixQuiet-update");
             Directory.CreateDirectory(dir);
-            string target = Path.Combine(dir, "CapellixQuiet-Setup-" + Paths.Format(r.Version) + ".exe");
+            string target = Path.Combine(dir, (r.IsAura ? Hub.AuraName : "CapellixQuiet") + "-Setup-" + r.Shown + ".exe");
             using (var wc = new WebClient())
             {
                 wc.Headers[HttpRequestHeader.UserAgent] = Agent;
                 wc.DownloadFile(r.SetupUrl, target);
             }
-            Log.Write("Downloaded update " + Paths.Format(r.Version) + " to " + target);
+            Log.Write("Downloaded update " + (r.IsAura ? Hub.AuraName + " " : "") + r.Shown + " to " + target);
             return target;
         }
 

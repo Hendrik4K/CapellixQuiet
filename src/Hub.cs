@@ -106,12 +106,10 @@ namespace CapellixQuiet
                 if (logPid == 0) return;
                 a.LoadedSince = logSince;
                 a.Devices.AddRange(logDevices);
-                try
-                {
-                    using (var p = Process.GetProcessById(logPid))
-                        a.Loaded = p.ProcessName.StartsWith("iCUE", StringComparison.OrdinalIgnoreCase);
-                }
-                catch { a.Loaded = false; }
+                // The process list walk needs no rights on iCUE and leaves no handle behind
+                // (Process.GetProcessById builds objects for every process and its handle waits for the finalizer).
+                string name = Icue.ProcessName(logPid);
+                a.Loaded = name != null && name.StartsWith("iCUE", StringComparison.OrdinalIgnoreCase);
             }
         }
 

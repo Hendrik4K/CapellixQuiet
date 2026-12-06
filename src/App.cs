@@ -70,6 +70,7 @@ namespace CapellixQuiet
             new Thread(() => WaitFor(hubEvent, () => Refresh(true))) { IsBackground = true }.Start();
 
             Log.Write("App " + Paths.VersionText + " started" + (showWindow ? "" : " (autostart)") + ".");
+            new Thread(RefreshLoop) { IsBackground = true, Name = "refresh" }.Start();
             Refresh(true);
             if (showWindow) ShowWindow();
         }
@@ -279,7 +280,8 @@ namespace CapellixQuiet
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
-            SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, (IntPtr)(-1), (IntPtr)(-1));
+            using (var me = Process.GetCurrentProcess())
+                SetProcessWorkingSetSize(me.Handle, (IntPtr)(-1), (IntPtr)(-1));
         }
 
         [System.Runtime.InteropServices.DllImport("kernel32.dll")]
@@ -308,28 +310,47 @@ namespace CapellixQuiet
         // Reads iCUE's state in the background, then updates the UI.
         // iCUE's files (about 2.5 MB of profiles) are parsed again only when they changed, or once an hour;
         // otherwise only "is iCUE running?" is checked.
+        // One long-lived thread does it. A pool thread per minute came and went each time and left a few
+        // handles behind until the next garbage collection (about 5 more per minute, measured 07.12.).
+        readonly AutoResetEvent refreshWanted = new AutoResetEvent(false);
+        int refreshLog;   // 1: the next pass writes the status line
+
         public void Refresh(bool logStatus)
         {
-            ThreadPool.QueueUserWorkItem(delegate
+            if (logStatus) Interlocked.Exchange(ref refreshLog, 1);
+            refreshWanted.Set();
+        }
+
+        void RefreshLoop()
+        {
+            while (true)
             {
-                IcueState s, last = State;
-                string stamp = Icue.Stamp(last);
-                if (stamp.Length > 0 && stamp == lastStamp && DateTime.UtcNow - lastFullRead < TimeSpan.FromHours(1))
-                {
-                    last.Running = Icue.IsRunning();
-                    s = last;
-                }
-                else
-                {
-                    s = Icue.Read();
-                    lastStamp = Icue.Stamp(s);
-                    lastFullRead = DateTime.UtcNow;
-                    trimPending = true;
-                }
-                var aura = Hub.ReadAura();
-                if (Paths.IsInstalledCopy) Hub.SyncDesktop(aura);
-                try { marshal.BeginInvoke((Action)(() => { TookAura(aura); Took(s, logStatus); })); } catch { }
-            });
+                refreshWanted.WaitOne();
+                bool logStatus = Interlocked.Exchange(ref refreshLog, 0) == 1;
+                try { RefreshOnce(logStatus); }
+                catch (Exception e) { Log.Write("Refresh failed: " + e.Message); }
+            }
+        }
+
+        void RefreshOnce(bool logStatus)
+        {
+            IcueState s, last = State;
+            string stamp = Icue.Stamp(last);
+            if (stamp.Length > 0 && stamp == lastStamp && DateTime.UtcNow - lastFullRead < TimeSpan.FromHours(1))
+            {
+                last.Running = Icue.IsRunning();
+                s = last;
+            }
+            else
+            {
+                s = Icue.Read();
+                lastStamp = Icue.Stamp(s);
+                lastFullRead = DateTime.UtcNow;
+                trimPending = true;
+            }
+            var aura = Hub.ReadAura();
+            if (Paths.IsInstalledCopy) Hub.SyncDesktop(aura);
+            try { marshal.BeginInvoke((Action)(() => { TookAura(aura); Took(s, logStatus); })); } catch { }
         }
 
         void TookAura(AuraState a)

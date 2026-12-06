@@ -147,6 +147,21 @@ namespace CapellixQuiet
             return s;
         }
 
+        // The exe name of a running process, or null if there is none with this id.
+        public static string ProcessName(int pid)
+        {
+            IntPtr snap = CreateToolhelp32Snapshot(2 /* TH32CS_SNAPPROCESS */, 0);
+            if (snap == IntPtr.Zero || snap == (IntPtr)(-1)) return null;
+            try
+            {
+                var e = new PROCESSENTRY32 { dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32)) };
+                for (bool ok = Process32First(snap, ref e); ok; ok = Process32Next(snap, ref e))
+                    if (e.th32ProcessID == (uint)pid) return e.szExeFile;
+                return null;
+            }
+            finally { CloseHandle(snap); }
+        }
+
         // Is iCUE.exe running? A process snapshot walked by name only: far less garbage than Process.GetProcessesByName,
         // which builds full process objects for every process and runs once a minute here.
         public static bool IsRunning()
